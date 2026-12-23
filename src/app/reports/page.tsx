@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import ReportNav from "@/components/reports/ReportNav";
+
 export default function StudentReportPage() {
   const [educationNumber, setEducationNumber] = useState("");
   const [accessCode, setAccessCode] = useState("");
@@ -52,6 +54,7 @@ export default function StudentReportPage() {
 
   return (
     <main className="independent-analysis">
+      <ReportNav current="/reports" />
       <section className="card">
         <h1>내 운전행동 결과지</h1>
 

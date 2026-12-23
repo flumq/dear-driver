@@ -24,6 +24,7 @@ export type CourseCaution = {
 
   lat: number;
   lng: number;
+  points?: Coordinate[];
   radiusM: number;
 
   // 법정 제한속도와 별개인 교육용 참고값
@@ -78,6 +79,14 @@ export function isCourseCaution(value: unknown): value is CourseCaution {
     typeof item.radiusM === "number" &&
     Number.isFinite(item.radiusM) &&
     item.radiusM > 0 &&
+    (item.points === undefined ||
+      (Array.isArray(item.points) &&
+        item.points.length >= 2 &&
+        item.points.every((point) =>
+          typeof point.lat === "number" &&
+          typeof point.lng === "number" &&
+          Number.isFinite(point.lat) &&
+          Number.isFinite(point.lng)))) &&
     (item.advisorySpeedKph === null ||
       (typeof item.advisorySpeedKph === "number" &&
         Number.isFinite(item.advisorySpeedKph) &&
@@ -97,6 +106,27 @@ function distanceM(a: Coordinate, b: Coordinate) {
   const y = (b.lat - a.lat) * radians;
 
   return Math.hypot(x, y) * radius;
+}
+
+function distanceToSegmentM(point: Coordinate, start: Coordinate, end: Coordinate) {
+  const dx = end.lng - start.lng;
+  const dy = end.lat - start.lat;
+
+  if (dx === 0 && dy === 0) return distanceM(point, start);
+
+  const t = Math.max(
+    0,
+    Math.min(
+      1,
+      ((point.lng - start.lng) * dx + (point.lat - start.lat) * dy) /
+        (dx * dx + dy * dy),
+    ),
+  );
+
+  return distanceM(point, {
+    lat: start.lat + t * dy,
+    lng: start.lng + t * dx,
+  });
 }
 
 export function analyzeCautionVisits(
@@ -137,11 +167,23 @@ export function analyzeCautionVisits(
             accuracy >= 0 &&
             accuracy <= options.maxGpsAccuracyM;
 
+      const cautionDistance =
+        caution.points?.length === 2
+          ? distanceToSegmentM(
+              { lat: sample.lat!, lng: sample.lng! },
+              caution.points[0],
+              caution.points[1],
+            )
+          : distanceM(
+              { lat: sample.lat!, lng: sample.lng! },
+              caution,
+            );
+
       const eligible =
         hasGps(sample) &&
         accuracyValid &&
         distanceToRoute(sample, section.points) <= section.widthM / 2 &&
-        distanceM(sample, caution) <= caution.radiusM;
+        cautionDistance <= caution.radiusM;
 
       if (!eligible) {
         finish();

@@ -4,10 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import type { ChangeEvent } from "react";
 
-import {
-  downloadJson,
-  type Coordinate,
-} from "@/lib/driving";
+import type { Coordinate } from "@/lib/driving";
 
 import {
   importMeasurements,
@@ -98,7 +95,6 @@ export default function AnalysisPage() {
   const [sessions, setSessions] = useState<ImportedSession[]>([]);
   const [sessionIndex, setSessionIndex] = useState(0);
 
-  const [participantCode, setParticipantCode] = useState("UNASSIGNED");
   const [assumeKoreaTime, setAssumeKoreaTime] = useState(true);
 
   const [defaultLimit, setDefaultLimit] = useState("");
@@ -233,7 +229,7 @@ export default function AnalysisPage() {
       const raw: unknown = JSON.parse(await file.text());
 
       const imported = importMeasurements(raw, {
-        participantCode: participantCode.trim() || "UNASSIGNED",
+        participantCode: "UNASSIGNED",
         assumeKoreaTime,
       });
 
@@ -360,14 +356,6 @@ export default function AnalysisPage() {
         <h2>1. 측정 JSON 가져오기</h2>
 
         <div className="caution-form-grid">
-          <label>
-            대상자 코드 — 선택
-            <input
-              value={participantCode}
-              onChange={(event) => setParticipantCode(event.target.value)}
-            />
-          </label>
-
           <label>
             기본 제한속도(km/h) — 선택
             <input
@@ -617,19 +605,13 @@ export default function AnalysisPage() {
             </p>
           </div>
 
-          <button
+          <a
             className="button secondary"
-            disabled={!measurement || !analysis}
-            onClick={() => downloadJson("global-analysis.json", {
-              analysisVersion: "GLOBAL-02",
-              sessionId: measurement?.sessionId,
-              settings,
-              zones,
-              analysis,
-            })}
+            href="/reports/diagnose"
+            aria-disabled={!measurement || !analysis}
           >
-            결과 다운로드
-          </button>
+            진단지 PDF 만들기
+          </a>
         </div>
 
         {!measurement ? (

@@ -228,6 +228,43 @@ h1 {
   border-radius: 12px;
 }
 
+a.button {
+  text-decoration: none;
+  color: inherit;
+}
+
+.page-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.page-links [aria-current="page"] {
+  min-height: 44px;
+  padding: 11px 4px;
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.cohort-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.cohort-choices legend {
+  width: 100%;
+  margin-bottom: 4px;
+  color: #53647b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -936,6 +973,32 @@ th {
   flex-wrap: wrap;
   gap: 9px;
   margin-bottom: 18px;
+}
+
+.pdf-preview-panel {
+  margin-top: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  background: var(--surface);
+}
+
+.pdf-preview-panel .card-heading {
+  margin-bottom: 12px;
+}
+
+.pdf-preview-panel h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.pdf-preview-frame {
+  display: block;
+  width: 100%;
+  height: min(720px, 75vh);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
 }
 
 .course-map {

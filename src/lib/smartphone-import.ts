@@ -1,3 +1,8 @@
+import {
+  readRecorderStudent,
+  resolveParticipantCode,
+} from "@/lib/assessment/identity";
+
 import type {
   DrivingSample,
   Measurement,
@@ -380,14 +385,14 @@ export function importMeasurements(
     const existingSource = existingMetadata.source;
     const existingSpeedSource = existingMetadata.speedSource;
 
-    const participantCode =
-      typeof record.participantCode === "string" &&
-      record.participantCode.trim()
-        ? record.participantCode.trim()
-        : options.participantCode.trim();
+    const recorder = readRecorderStudent(record);
+    const participantCode = resolveParticipantCode(
+      record,
+      options.participantCode,
+    );
 
     if (!participantCode) {
-      throw new Error("대상자 코드를 입력해주세요.");
+      throw new Error("교육기수와 교육생번호를 확인해주세요.");
     }
 
     const measurement: Measurement = {
@@ -400,6 +405,7 @@ export function importMeasurements(
           : `GPS-${crypto.randomUUID()}`,
 
       participantCode,
+      ...(recorder ?? {}),
 
       name:
         typeof record.name === "string"

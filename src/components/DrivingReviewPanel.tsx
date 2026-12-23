@@ -4,7 +4,6 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 
 import GlobalDrivingPanel from "@/components/GlobalDrivingPanel";
-import SmartphoneImportPanel from "@/components/SmartphoneImportPanel";
 import type { DetailZone } from "@/lib/global-risk-analysis";
 
 import {
@@ -46,6 +45,7 @@ export default function DrivingReviewPanel({
   const [cautions, setCautions] = useState<CourseCaution[]>([]);
 
   const [selectedPoint, setSelectedPoint] = useState<Coordinate | null>(null);
+  const [cautionPoints, setCautionPoints] = useState<Coordinate[]>([]);
   const [focusPoint, setFocusPoint] = useState<Coordinate | null>(null);
   const [fitRequest, setFitRequest] = useState(0);
 
@@ -123,16 +123,27 @@ export default function DrivingReviewPanel({
             lat: selectedPoint.lat,
             lng: selectedPoint.lng,
             title: "주의시설 지정 위치",
-            description: "저장하면 주의시설로 등록됩니다.",
+            description: "시작점과 끝점을 클릭하면 구간으로 등록됩니다.",
             color: "#0891b2",
           },
         ]
       : []),
   ];
 
+  const riskSegments = cautions
+    .filter((caution) => caution.points && caution.points.length >= 2)
+    .map((caution) => ({
+      id: `segment-${caution.id}`,
+      points: caution.points!,
+      title: `${cautionTypeLabel(caution.type)} · ${caution.name}`,
+      description: caution.note || "등록된 주의사항 없음",
+      color: "#2563eb",
+    }));
+
   function resetEditor() {
     setEditingId(null);
     setSelectedPoint(null);
+    setCautionPoints([]);
     setName("");
     setNote("");
     setRadiusM("20");
@@ -163,7 +174,7 @@ export default function DrivingReviewPanel({
 
     if (
       !sections.some((section) => section.id === sectionId) ||
-      !selectedPoint ||
+      cautionPoints.length !== 2 ||
       !name.trim() ||
       !Number.isFinite(radius) ||
       radius <= 0 ||
@@ -178,8 +189,9 @@ export default function DrivingReviewPanel({
       sectionId,
       type,
       name: name.trim(),
-      lat: selectedPoint.lat,
-      lng: selectedPoint.lng,
+      lat: (cautionPoints[0].lat + cautionPoints[1].lat) / 2,
+      lng: (cautionPoints[0].lng + cautionPoints[1].lng) / 2,
+      points: [...cautionPoints],
       radiusM: radius,
       advisorySpeedKph: speed,
       note: note.trim(),
@@ -218,8 +230,12 @@ export default function DrivingReviewPanel({
     setNote(caution.note);
 
     const point = { lat: caution.lat, lng: caution.lng };
+    const points = caution.points?.length === 2
+      ? [...caution.points]
+      : [point];
 
-    setSelectedPoint(point);
+    setCautionPoints(points);
+    setSelectedPoint(points[points.length - 1]);
     setFocusPoint(point);
   }
 
@@ -229,8 +245,6 @@ export default function DrivingReviewPanel({
 
   return (
     <div className="driving-review">
-      <SmartphoneImportPanel onSelectMeasurement={onSelectMeasurement} />
-
       <section className="card">
         <div className="card-heading">
           <div>
@@ -283,17 +297,23 @@ export default function DrivingReviewPanel({
           samples={measurement?.samples ?? []}
           fitRequest={fitRequest}
           focusPoint={focusPoint}
-          onMapClick={setSelectedPoint}
+          onMapClick={(point) => {
+            setSelectedPoint(point);
+            setCautionPoints((previous) =>
+              previous.length >= 2 ? [point] : [...previous, point],
+            );
+          }}
           riskMarkers={markers}
+          riskSegments={riskSegments}
         />
 
         <div className="caution-editor">
           <h3>{editingId ? "주의시설 수정" : "주의시설 추가"}</h3>
 
           <p className="muted">
-            {selectedPoint
-              ? `위도 ${selectedPoint.lat.toFixed(7)} / 경도 ${selectedPoint.lng.toFixed(7)}`
-              : "지도에서 위치를 선택해주세요."}
+            {cautionPoints.length === 0
+              ? "지도에서 시작점과 끝점을 차례로 선택해주세요."
+              : `${cautionPoints.length}/2 지점 선택됨 · 시작점과 끝점을 지도에서 클릭하세요.`}
           </p>
 
           <div className="caution-form-grid">

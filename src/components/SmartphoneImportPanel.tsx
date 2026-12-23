@@ -27,8 +27,7 @@ function numberText(
 export default function SmartphoneImportPanel({
   onSelectMeasurement,
 }: Props) {
-  const [participantCode, setParticipantCode] = useState("");
-  const [assumeKoreaTime, setAssumeKoreaTime] = useState(true);
+  const [participantCode] = useState("");  const [assumeKoreaTime, setAssumeKoreaTime] = useState(true);
   const [sessions, setSessions] = useState<ImportedSession[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [message, setMessage] = useState("");
@@ -86,16 +85,6 @@ export default function SmartphoneImportPanel({
       </div>
 
       <div className="phone-import-options">
-        <label className="phone-field">
-          대상자 코드
-          <input
-            value={participantCode}
-            onChange={(event) => setParticipantCode(event.target.value)}
-            placeholder="예: 2026-버스-12-007"
-          />
-          <small>파일에 코드가 없을 때 적용됩니다.</small>
-        </label>
-
         <label className="risk-checkbox">
           <input
             type="checkbox"
@@ -148,8 +137,6 @@ export default function SmartphoneImportPanel({
           <div className="info-panel">
             <strong>{selected.measurement.name}</strong>
             <p>
-              대상자: {selected.measurement.participantCode}
-              <br />
               차속 출처:{" "}
               {selected.measurement.metadata?.speedSource ?? "unknown"}
               <br />

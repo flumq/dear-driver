@@ -170,13 +170,14 @@ export default function DashboardPage() {
 
   function navigate(next: MenuId) {
   if (next === "diagnosis") {
-    router.push("/analysis");
+    router.push("/reports/diagnose");
     return;
   }
 
   setMenu(next);
-  setNotice("");
-}
+  setNotice("");}
+
+
   async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -463,13 +464,6 @@ export default function DashboardPage() {
                 진단하기로 이동 <ArrowRight size={17} />
               </button>
 
-              <div className="info-panel full-width">
-                <strong>대상자 코드 안내</strong>
-                <p>
-                  {measurement?.participantCode ?? "2026-버스-12-007"} · 앱과
-                  평가 자료에서 같은 코드를 사용하세요. 앞자리 0도 유지해야 합니다.
-                </p>
-              </div>
             </section>
 
             <div className="data-tabs" role="tablist" aria-label="입력 자료 종류">
@@ -493,75 +487,9 @@ export default function DashboardPage() {
             </div>
 
             {dataTab === "measurement" ? (
-              <section className="card">
-                <div className="card-heading">
-                  <div>
-                    <h2>측정 JSON 가져오기</h2>
-                    <p className="muted">
-                      timestamp, lat, lng, speedKph 등의 값을 읽습니다.
-                    </p>
-                  </div>
-
-                  <label className="button primary file-label">
-                    <Upload size={17} /> 파일 선택
-                    <input
-                      type="file"
-                      accept=".json,application/json"
-                      onChange={handleUpload}
-                    />
-                  </label>
-                </div>
-
-                {measurement ? (
-                  <>
-                    <div className="info-panel">
-                      <strong>{measurement.sessionId}</strong>
-                      <p>
-                        대상자 {measurement.participantCode} ·{" "}
-                        {measurement.samples.length}개 샘플
-                      </p>
-                    </div>
-
-                    <div className="table-wrapper">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>시각</th>
-                            <th>위도</th>
-                            <th>경도</th>
-                            <th>차속</th>
-                            <th>브레이크</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {measurement.samples.slice(0, 10).map((sample, index) => (
-                            <tr key={index}>
-                              <td>{sample.timestamp}</td>
-                              <td>{sample.lat?.toFixed(7) ?? "미수신"}</td>
-                              <td>{sample.lng?.toFixed(7) ?? "미수신"}</td>
-                              <td>{sample.speedKph ?? "미수신"}</td>
-                              <td>
-                                {sample.brakePressed === null
-                                  ? "UNKNOWN"
-                                  : sample.brakePressed
-                                    ? "ON"
-                                    : "OFF"}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <p className="helper-text">처음 10개 샘플만 표시합니다.</p>
-                  </>
-                ) : (
-                  <div className="empty-state">
-                    <Upload size={32} />
-                    <strong>측정 파일을 선택해주세요.</strong>
-                    <p>파일이 없다면 시뮬레이션으로 테스트할 수 있습니다.</p>
-                  </div>
-                )}
-              </section>
+              <SmartphoneImportPanel
+                onSelectMeasurement={setMeasurement}
+              />
             ) : (
               <section className="card">
                 <div className="card-heading">
@@ -831,8 +759,8 @@ export default function DashboardPage() {
             ) : (
               <>
                 <div className="info-panel">
-                  <strong>{measurement?.participantCode}</strong>
-                  <p>{measurement?.sessionId}</p>
+                  <strong>{measurement?.sessionId}</strong>
+                  <p>측정 세션</p>
                 </div>
 
                 <div className="stats-grid">
@@ -938,7 +866,6 @@ export default function DashboardPage() {
         )}
 
 {(
-  menu === "input" ||
   menu === "course" ||
   menu === "diagnosis"
 ) && (

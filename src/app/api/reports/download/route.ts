@@ -6,8 +6,6 @@ import { prisma } from "@/lib/prisma";
 import DrivingReportPdf from "@/components/DrivingReportPdf";
 import type { DrivingReportData } from "@/lib/report-builder";
 
-export const runtime = "nodejs";
-
 function hash(value: string) {
   return createHash("sha256").update(value).digest();
 }

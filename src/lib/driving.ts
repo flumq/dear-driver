@@ -1,3 +1,8 @@
+import {
+  readRecorderStudent,
+  studentKey,
+} from "@/lib/assessment/identity";
+
 export type Coordinate = {
   lat: number;
   lng: number;
@@ -21,6 +26,11 @@ export type Measurement = {
   schemaVersion: "1.0";
   sessionId: string;
   participantCode: string;
+
+  // 주행 앱이 세션 시작 시 저장하는 교육생 식별. 별도 코드는 쓰지 않습니다.
+  cohortId?: string;
+  studentNumber?: string;
+
   samples: DrivingSample[];
 
   // 선택 메타데이터
@@ -82,17 +92,33 @@ function optionalNumber(
 }
 
 export function parseMeasurement(raw: unknown): Measurement {
+  const recorder = readRecorderStudent(raw);
+  const explicitCode =
+    isObject(raw) && typeof raw.participantCode === "string"
+      ? raw.participantCode.trim()
+      : "";
+  const linkedCode = recorder ? studentKey(recorder) : "";
+
+  if (linkedCode && explicitCode && linkedCode !== explicitCode) {
+    throw new Error(
+      "파일의 교육기수·교육생번호와 기록된 식별값이 서로 다릅니다.",
+    );
+  }
+
+  const participantCode = linkedCode || explicitCode;
+
   if (
     !isObject(raw) ||
     raw.schemaVersion !== "1.0" ||
     typeof raw.sessionId !== "string" ||
     !raw.sessionId.trim() ||
-    typeof raw.participantCode !== "string" ||
-    !raw.participantCode.trim() ||
+    !participantCode ||
     !Array.isArray(raw.samples) ||
     raw.samples.length === 0
   ) {
-    throw new Error("schemaVersion, 세션 정보, samples 배열을 확인해주세요.");
+    throw new Error(
+      "schemaVersion, 세션 정보, 교육기수, 교육생번호, samples 배열을 확인해주세요.",
+    );
   }
 
   let previousTime = -Infinity;
@@ -141,7 +167,8 @@ export function parseMeasurement(raw: unknown): Measurement {
   return {
     schemaVersion: "1.0",
     sessionId: raw.sessionId,
-    participantCode: raw.participantCode,
+    participantCode,
+    ...(recorder ?? {}),
     samples,
   };
 }

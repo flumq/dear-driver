@@ -21,12 +21,22 @@ Font.register({
 
 const styles = StyleSheet.create({
   page: {
-    padding: 34,
+    paddingTop: 48,
+    paddingHorizontal: 34,
     paddingBottom: 50,
     fontFamily: "ReportKorean",
     fontSize: 10,
     lineHeight: 1.6,
     color: "#20334a",
+  },
+
+  runningHeader: {
+    position: "absolute",
+    top: 18,
+    left: 34,
+    right: 34,
+    fontSize: 8,
+    color: "#6d7c8e",
   },
 
   title: {
@@ -75,19 +85,58 @@ function timeLabel(value: string) {
   });
 }
 
+function identityLine(data: DrivingReportData) {
+  if (data.cohortLabel && data.studentNumber) {
+    return `${data.cohortLabel} · 교육생번호 ${data.studentNumber}`;
+  }
+
+  return data.educationNumber;
+}
+
+function SheetChrome({ data }: { data: DrivingReportData }) {
+  return (
+    <>
+      <Text style={styles.runningHeader} fixed>
+        {identityLine(data)}
+      </Text>
+      <Text
+        style={styles.footer}
+        fixed
+        render={({ pageNumber, totalPages }) =>
+          `${pageNumber} / ${totalPages} · 같은 교육생의 진단지 · 개발용 교육 참고 자료`
+        }
+      />
+    </>
+  );
+}
+
 export default function DrivingReportPdf({
   data,
 }: {
   data: DrivingReportData;
 }) {
   return (
-    <Document title={`${data.educationNumber} 운전행동 결과지`}>
+    <Document
+      title={
+        data.cohortLabel && data.studentNumber
+          ? `${data.cohortLabel} ${data.studentNumber} 진단지`
+          : `${data.educationNumber} 운전행동 결과지`
+      }
+    >
       <Page size="A4" style={styles.page}>
+        <SheetChrome data={data} />
         <Text style={styles.title}>개인별 운전행동 분석 결과지</Text>
 
         <View style={styles.box}>
-          <Text>교육생: {data.studentName}</Text>
-          <Text>교육번호: {data.educationNumber}</Text>
+          {data.cohortLabel && data.studentNumber ? (
+            <>
+              <Text>교육기수: {data.cohortLabel}</Text>
+              <Text>교육생번호: {data.studentNumber}</Text>
+            </>
+          ) : (
+            <Text>교육번호: {data.educationNumber}</Text>
+          )}
+          {data.studentName ? <Text>교육생: {data.studentName}</Text> : null}
           <Text>발급 일시: {timeLabel(data.issuedAt)}</Text>
           <Text>
             분석 기록: {data.recordCount}개 / 샘플: {data.sampleCount}개
@@ -128,12 +177,10 @@ export default function DrivingReportPdf({
           </View>
         ))}
 
-        <Text style={styles.footer} fixed>
-          개발용 교육 참고 리포트 · 공식 평가·법규 위반 확정 자료 아님
-        </Text>
       </Page>
 
       <Page size="A4" style={styles.page}>
+        <SheetChrome data={data} />
         <Text style={styles.title}>사전 설정 구역 통과 피드백</Text>
 
         {data.zoneReviews.length === 0 && (
@@ -179,12 +226,10 @@ export default function DrivingReportPdf({
           </View>
         ))}
 
-        <Text style={styles.footer} fixed>
-          구역별 결과는 GPS 관측 범위의 교육 참고 정보입니다.
-        </Text>
       </Page>
 
       <Page size="A4" style={styles.page}>
+        <SheetChrome data={data} />
         <Text style={styles.title}>승객 관점 운행 안내</Text>
 
         {data.passengerAdvice.map((text, index) => (
@@ -199,9 +244,19 @@ export default function DrivingReportPdf({
           <Text style={styles.body} key={index}>• {text}</Text>
         ))}
 
-        <Text style={styles.footer} fixed>
-          실제 승객 진술이 아닌 측정 결과 기반 일반 교육 안내입니다.
-        </Text>
+        {typeof data.instructorComment === "string" && (
+          <>
+            <Text style={styles.sectionTitle}>교수 의견</Text>
+            {data.evaluatorName ? (
+              <Text>평가자: {data.evaluatorName}</Text>
+            ) : null}
+            <Text>
+              {data.instructorComment.trim()
+                ? data.instructorComment
+                : "입력된 교수 의견이 없습니다."}
+            </Text>
+          </>
+        )}
       </Page>
     </Document>
   );

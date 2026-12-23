@@ -9,8 +9,18 @@ import {
   type GlobalRiskEvent,
 } from "@/lib/global-risk-analysis";
 
+export type RiskClipSample = {
+  timestamp: string;
+  lat: number | null;
+  lng: number | null;
+  speedKph: number | null;
+};
+
 export type ReportEvent = GlobalRiskEvent & {
   sessionName: string;
+  clipSamples: RiskClipSample[];
+  improvementAdvice: string;
+  mapDataUrl?: string;
 };
 
 export type ZoneReview = {
@@ -32,6 +42,11 @@ export type DrivingReportData = {
   educationNumber: string;
   studentName: string;
   issuedAt: string;
+
+  cohortLabel?: string;
+  studentNumber?: string;
+  instructorComment?: string;
+  evaluatorName?: string | null;
 
   recordCount: number;
   sampleCount: number;
@@ -121,9 +136,35 @@ export function buildDrivingReport(input: {
       measurement.name ?? measurement.sessionId;
 
     for (const event of result.events) {
+      const started = Date.parse(event.startedAt);
+      const ended = Date.parse(event.endedAt);
+      const clipSamples = measurement.samples
+        .filter((sample) => {
+          const timestamp = Date.parse(sample.timestamp);
+          return timestamp >= started && timestamp <= ended;
+        })
+        .slice(0, 20)
+        .map((sample) => ({
+          timestamp: sample.timestamp,
+          lat: sample.lat,
+          lng: sample.lng,
+          speedKph: sample.speedKph,
+        }));
+
+      const improvementAdvice =
+        event.type === "speeding" || event.type === "longSpeeding"
+          ? "속도 표지와 도로 상황을 먼저 확인합니다. 구간에 들어가기 전에 속도를 미리 줄이고 여유 있게 달리세요."
+          : event.type === "rapidAcceleration" || event.type === "rapidStart"
+            ? "출발 전에 승하차가 끝났는지와 문이 닫혔는지 확인합니다. 출발 후에는 페달을 천천히 밟아 속도가 자연스럽게 올라가게 하세요."
+            : event.type === "rapidDeceleration" || event.type === "rapidStop"
+              ? "앞에 멈춤이 필요한 곳을 미리 보고 브레이크 시점을 조금 앞당깁니다. 승객이 흔들리지 않게 점차 속도를 줄이세요."
+              : "회전하기 전에 속도를 충분히 줄이고 주변 차량과 보행자를 확인합니다. 회전하는 동안 방향과 속도를 급하게 바꾸지 마세요.";
+
       events.push({
         ...event,
         sessionName,
+        clipSamples,
+        improvementAdvice,
       });
     }
 

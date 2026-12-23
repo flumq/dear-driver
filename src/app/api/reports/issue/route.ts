@@ -11,8 +11,6 @@ import { buildDrivingReport } from "@/lib/report-builder";
 import type { Measurement } from "@/lib/driving";
 import type { DetailZone } from "@/lib/global-risk-analysis";
 
-export const runtime = "nodejs";
-
 function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }

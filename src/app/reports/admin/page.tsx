@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import ReportNav from "@/components/reports/ReportNav";
+
 type Row = {
   file: File;
   educationNumber: string;
@@ -84,6 +86,7 @@ export default function ReportAdminPage() {
 
   return (
     <main className="independent-analysis">
+      <ReportNav current="/reports/admin" />
       <section className="card">
         <h1>교육생별 PDF 리포트 발급</h1>
 

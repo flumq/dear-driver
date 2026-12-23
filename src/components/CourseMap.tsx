@@ -41,6 +41,14 @@ type Props = {
     color?: string;
   }[];
 
+  riskSegments?: {
+    id: string;
+    points: Coordinate[];
+    title: string;
+    description: string;
+    color?: string;
+  }[];
+
   focusPoint?: Coordinate | null;
 };
 
@@ -114,6 +122,7 @@ export default function CourseMap({
   fitRequest,
   onMapClick,
   riskMarkers = [],
+  riskSegments = [],
   focusPoint,
 }: Props) {
   // GPS가 없는 지점에서 선을 끊어, 누락 구간을 실제 경로처럼 연결하지 않습니다.
@@ -222,6 +231,24 @@ export default function CourseMap({
           >
             <Popup>구간 기준점 {index + 1}</Popup>
           </CircleMarker>
+        ))}
+
+        {riskSegments.map((segment) => (
+          <Polyline
+            key={segment.id}
+            positions={segment.points.map((point) => [point.lat, point.lng])}
+            pathOptions={{
+              color: segment.color ?? "#2563eb",
+              weight: 8,
+              opacity: 0.9,
+            }}
+          >
+            <Popup>
+              <strong>{segment.title}</strong>
+              <br />
+              {segment.description}
+            </Popup>
+          </Polyline>
         ))}
 
         {riskMarkers.map((marker) => (
