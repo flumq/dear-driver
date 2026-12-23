@@ -1,0 +1,21 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model DrivingReport {
+  id              String   @id @default(cuid())
+  educationNumber String   @unique
+  studentName     String
+
+  accessCodeHash  String
+  payloadJson     String
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  expiresAt       DateTime
+}
