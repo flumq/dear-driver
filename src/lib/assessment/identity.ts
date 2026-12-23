@@ -56,11 +56,14 @@ export type AssessmentSource =
   | { id: string; kind: "driving-json"; student: StudentIdentity; data: Measurement }
   | { id: string; kind: "observation"; student: StudentIdentity; data: ObservationRecord };
 
+import type { ObservationPeerStats } from "@/lib/assessment/excel-import";
+
 export type DiagnosticRequest = {
   student: StudentIdentity;
   sources: AssessmentSource[];
   zones: DetailZone[];
   defaultSpeedLimitKph: number | null;
+  peerStats?: ObservationPeerStats | null;
 };
 
 export type DiagnosticReport = {
@@ -78,7 +81,15 @@ export type DiagnosticReport = {
     maxScore: number;
     evaluatedItemCount: number;
     totalItemCount: number;
+    evaluatedAt: string | null;
+    items: {
+      itemId: string;
+      label: string;
+      score: number | null;
+      maxScore: number;
+    }[];
   };
+  peerStats: ObservationPeerStats | null;
   instructorOpinions: {
     evaluatedAt: string | null;
     evaluatorName: string | null;

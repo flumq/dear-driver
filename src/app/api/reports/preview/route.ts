@@ -49,16 +49,28 @@ export async function POST(request: Request) {
 
     const report = buildDiagnosticReport(body);
 
-    for (const event of report.driving.events) {
-      event.mapDataUrl = await createRiskMapDataUrl(
-        event.clipSamples,
-        event.name,
-      ) ?? undefined;
-    }
+    const featured = [
+      ...report.driving.events,
+      ...report.driving.comfortEvents.slice(
+        0,
+        Math.max(0, 6 - report.driving.events.length),
+      ),
+    ].slice(0, 6);
 
-    // Document를 직접 반환하는 템플릿 사용
+    await Promise.all(
+      featured.map(async (event) => {
+        event.mapDataUrl =
+          (await createRiskMapDataUrl(event.clipSamples, event.name, {
+            severity: event.severity,
+            routeContext: report.driving.allRoutePoints,
+          })) ?? undefined;
+      }),
+    );
+
     const buffer = await renderToBuffer(
-      createElement(DiagnosticPdf, { data: report as any }) as Parameters<typeof renderToBuffer>[0],
+      createElement(DiagnosticPdf, { data: report }) as Parameters<
+        typeof renderToBuffer
+      >[0],
     );
 
     const preview = new URL(request.url).searchParams.get("preview") === "true";

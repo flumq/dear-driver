@@ -1489,3 +1489,159 @@ th {
     padding: 20px 12px;
   }
 }
+
+.diag-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.diag-kpi {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8faff;
+  display: grid;
+  gap: 4px;
+}
+
+.diag-kpi span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.diag-kpi strong {
+  font-size: 16px;
+  color: var(--text);
+}
+
+.diag-risk10-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.diag-risk10-item {
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: grid;
+  gap: 3px;
+  background: #fff;
+}
+
+.diag-risk10-item.status-danger {
+  border-color: #f3b5b5;
+  background: #fff5f5;
+}
+
+.diag-risk10-item.status-ok {
+  border-color: #bce5ca;
+  background: #f4fcf6;
+}
+
+.diag-risk10-item.status-muted {
+  background: #f8fafc;
+}
+
+.diag-risk10-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.diag-risk10-item small {
+  font-size: 11px;
+  color: #53657d;
+  line-height: 1.35;
+}
+
+.diag-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.diag-event-list {
+  display: grid;
+  gap: 10px;
+  max-height: 660px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.diag-event-list h3 {
+  margin-top: 0;
+  font-size: 15px;
+}
+
+.diag-event-card {
+  text-align: left;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  display: grid;
+  gap: 5px;
+}
+
+.diag-event-card:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.diag-event-card.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.diag-event-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.diag-event-meta {
+  font-size: 12px;
+  color: #475569;
+}
+
+.diag-event-advice {
+  font-size: 12px;
+  color: #1d4ed8;
+}
+
+.caution-pill {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+@media (max-width: 1100px) {
+  .diag-kpi-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .diag-risk10-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .diag-map-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .diag-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

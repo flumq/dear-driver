@@ -160,12 +160,20 @@ export async function POST(request: Request) {
       defaultSpeedLimitKph,
     });
 
-    for (const event of report.events) {
-      event.mapDataUrl = await createRiskMapDataUrl(
-        event.clipSamples,
-        event.name,
-      ) ?? undefined;
-    }
+    const featured = [
+      ...report.events,
+      ...report.comfortEvents.slice(0, Math.max(0, 6 - report.events.length)),
+    ].slice(0, 6);
+
+    await Promise.all(
+      featured.map(async (event) => {
+        event.mapDataUrl =
+          (await createRiskMapDataUrl(event.clipSamples, event.name, {
+            severity: event.severity,
+            routeContext: report.allRoutePoints,
+          })) ?? undefined;
+      }),
+    );
 
     const buffer = await renderToBuffer(
       createElement(DiagnosticPdf, {

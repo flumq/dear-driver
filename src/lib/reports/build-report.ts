@@ -38,7 +38,7 @@ export function buildDiagnosticReport(
   const driving = buildDrivingReport({
     educationNumber:
       `${input.student.cohortId} / ${input.student.studentNumber}`,
-    studentName: input.student.studentName || "이름 미등록",
+    studentName: input.student.studentName || "",
 
     measurements: drivingSources.map(
       (source) => source.data,
@@ -48,15 +48,17 @@ export function buildDiagnosticReport(
     defaultSpeedLimitKph: input.defaultSpeedLimitKph,
   });
 
+  const evaluatedAt =
+    observationSources.find((s) => s.data.evaluatedAt)?.data.evaluatedAt ?? null;
+
   return {
     schemaVersion: "diagnostic-report-1",
-    analysisVersion: "GLOBAL-02",
+    analysisVersion: "GLOBAL-10F-01",
 
     student: input.student,
     driving,
 
     observation: {
-      // 부분 입력을 전체 평가점수처럼 표시하지 않습니다.
       score:
         items.length > 0 && evaluated.length === items.length
           ? evaluated.reduce(
@@ -72,7 +74,16 @@ export function buildDiagnosticReport(
 
       evaluatedItemCount: evaluated.length,
       totalItemCount: items.length,
+      evaluatedAt,
+      items: items.map((item) => ({
+        itemId: item.itemId,
+        label: item.label,
+        score: item.score,
+        maxScore: item.maxScore,
+      })),
     },
+
+    peerStats: input.peerStats ?? null,
 
     instructorOpinions: observationSources
       .filter(

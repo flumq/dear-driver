@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { DiagnosticRequest } from "@/lib/assessment/identity";
+
 export default function DiagnoseButton({
   request,
 }: {
-  request: any;
+  request: DiagnosticRequest;
 }) {
   const [busy, setBusy] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -28,8 +30,8 @@ export default function DiagnoseButton({
     );
 
     if (!response.ok) {
-        const result = await response.json();
-        throw new Error(result.error || "PDF 생성 실패");
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.error || "PDF 생성 실패");
     }
 
     if (
@@ -37,8 +39,8 @@ export default function DiagnoseButton({
         .get("Content-Type")
         ?.includes("application/pdf")
     ) {
-        throw new Error("서버가 PDF가 아닌 응답을 반환했습니다.");
-      }
+      throw new Error("서버가 PDF가 아닌 응답을 반환했습니다.");
+    }
 
     return response.blob();
   }
@@ -122,7 +124,7 @@ export default function DiagnoseButton({
           <div className="card-heading">
             <div>
               <h3>PDF 미리보기</h3>
-              <p className="muted">내용을 확인한 뒤 발급하세요.</p>
+              <p className="muted">오픈스트리트맵 지도와 10대 위험행동 진단 내용을 확인한 뒤 발급하세요.</p>
             </div>
             <button
               type="button"
@@ -140,7 +142,7 @@ export default function DiagnoseButton({
         </section>
       )}
 
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" style={{ color: "#b42318", fontWeight: 600 }}>{error}</p>}
     </div>
   );
 }
