@@ -1,5 +1,6 @@
 const links = [
   { href: "/", label: "대시보드" },
+  { href: "/analysis", label: "코스·주의시설" },
   { href: "/reports/diagnose", label: "진단지 만들기" },
   { href: "/reports/admin", label: "결과지 발급" },
   { href: "/reports", label: "결과지 조회" },

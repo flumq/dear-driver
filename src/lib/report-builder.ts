@@ -632,16 +632,6 @@ export function buildDrivingReport(input: {
       });
     }
 
-    for (const event of result.comfortEvents) {
-      const coaching = buildEventCoaching(event);
-      comfortEvents.push({
-        ...event,
-        sessionName,
-        clipSamples: buildContextClip(measurement.samples, event.startedAt, event.endedAt, 4),
-        ...coaching,
-      });
-    }
-
     for (const note of result.notes) {
       limitations.add(note);
     }
@@ -722,7 +712,6 @@ export function buildDrivingReport(input: {
     }
   }
 
-  // 전체 경로 포인트가 너무 많으면 균일 샘플링하여 지도 배경 크기를 적정 유지
   const thinnedRoute =
     allRoutePoints.length > 260
       ? allRoutePoints.filter(
@@ -733,7 +722,6 @@ export function buildDrivingReport(input: {
   const metrics = mergeMetrics(metricsList);
   const risk10Summary = [...risk10Agg.values()];
 
-  // 핵심 영역별 교육 참고 점수 산출 (투명한 단순 감점 기준 명시)
   const speedCount = events.filter((e) => e.type === "speeding" || e.type === "longSpeeding").length;
   const accelBrakeCount = events.filter(
     (e) =>
@@ -749,58 +737,51 @@ export function buildDrivingReport(input: {
       e.type === "rapidUTurn" ||
       e.type === "rapidLaneChange",
   ).length;
-  const comfortBrakeCount = comfortEvents.filter((e) => e.type === "comfortBrake").length;
-  const comfortCornerCount = comfortEvents.filter((e) => e.type === "comfortCorner").length;
 
   const speedScore =
     input.defaultSpeedLimitKph === null && input.zones.every((z) => z.speedLimitKph === null)
       ? null
       : Math.max(40, 100 - speedCount * 15);
-  const controlScore = Math.max(
-    40,
-    Math.min(100, 100 - accelBrakeCount * 15 - Math.min(20, comfortBrakeCount * 4)),
-  );
+  const controlScore = Math.max(40, Math.min(100, 100 - accelBrakeCount * 15));
   const turnScore =
     metrics.headingSource === "none"
       ? null
-      : Math.max(40, Math.min(100, 100 - turnCount * 15 - Math.min(18, comfortCornerCount * 3)));
+      : Math.max(40, Math.min(100, 100 - turnCount * 15));
 
   const domainScores: DomainScore[] = [
     {
       id: "speed",
       label: "속도 준수",
-      weightLabel: "10대 위험행동",
+      weightLabel: "과속·장기과속",
       score: speedScore,
       grade: gradeFromScore(speedScore),
       observation:
         speedScore === null
-          ? "제한속도가 설정되지 않아 판단 보류되었습니다. 기본 제한속도 입력 시 점검됩니다."
+          ? "제한속도가 설정되지 않아 판단 보류되었습니다. 기본 제한속도 또는 주의시설 제한속도 입력 시 점검됩니다."
           : speedCount === 0
-            ? `적용 제한속도 대비 과속·장기과속 후보가 없습니다(최고 ${metrics.maxSpeedKph ?? 0}km/h).`
-            : `제한속도 +20km/h 초과 후보 ${speedCount}건이 검출되었습니다.`,
+            ? `적용 제한속도 대비 과속·장기과속이 없습니다(최고 ${metrics.maxSpeedKph ?? 0}km/h).`
+            : `제한속도 +20km/h 초과 위험행동 ${speedCount}건이 검출되었습니다.`,
       action:
         speedScore === null
-          ? "기본 제한속도 또는 구간별 제한속도를 설정해 재분석하세요."
+          ? "코스·주의시설 설정 또는 기본 제한속도를 지정해 재분석하세요."
           : "구간 진입 전 속도 표지를 미리 확인하고 여유 있게 감속하세요.",
     },
     {
       id: "control",
       label: "가감속 제어",
-      weightLabel: "급출발·급감속",
+      weightLabel: "급출발·급감속·급정지",
       score: controlScore,
       grade: gradeFromScore(controlScore),
       observation:
         accelBrakeCount > 0
-          ? `10대 위험행동(급가감속·급정지) ${accelBrakeCount}건, 배려 감속 주의 ${comfortBrakeCount}건이 확인되었습니다.`
-          : comfortBrakeCount > 0
-            ? `공식 급가감속은 없으나 승객이 쏠릴 수 있는 강한 감속이 ${comfortBrakeCount}건 관측되었습니다.`
-            : "주행 전반에 걸쳐 급가속·급감속 없이 안정적으로 제어되었습니다.",
+          ? `10대 위험행동(급가속·급출발·급감속·급정지) ${accelBrakeCount}건이 확인되었습니다.`
+          : "주행 전반에 걸쳐 급가속·급출발·급감속·급정지가 검출되지 않았습니다.",
       action: "정지선·앞차 인지 후 가속 해제 → 분할 제동 순서로 부드럽게 멈추세요.",
     },
     {
       id: "steering",
       label: "선회·진로변경",
-      weightLabel: "회전·차로유지",
+      weightLabel: "급회전·급U턴·진로변경",
       score: turnScore,
       grade: gradeFromScore(turnScore),
       observation:
@@ -808,40 +789,38 @@ export function buildDrivingReport(input: {
           ? "유효 GPS 이동 또는 방위각이 부족하여 판단 보류되었습니다."
           : turnCount > 0
             ? `급좌우회전·급U턴·급진로변경 후보 ${turnCount}건이 검출되었습니다.`
-            : comfortCornerCount > 0
-              ? `공식 급회전은 없으나 저속 선회 중 55° 이상 방향 전환 주의 ${comfortCornerCount}건이 관측되었습니다.`
-              : "선회와 진로변경 구간에서 큰 급회전 후보가 확인되지 않았습니다.",
+            : "선회와 진로변경 구간에서 급회전·급진로변경이 검출되지 않았습니다.",
       action: "코너 진입 전 직선에서 충분히 감속하고, 회전 중에는 일정 속도를 유지하세요.",
     },
     {
       id: "comfort",
       label: "가감속 완만성",
-      weightLabel: "승차감 지표",
+      weightLabel: "승차감 참고 지표",
       score: metrics.smoothnessScore,
       grade: gradeFromScore(metrics.smoothnessScore),
       observation: `유효 이동 시간 중 큰 속도 변화(|a|≥4.5 km/h/s) 비율은 ${metrics.harshRatioPct}%입니다.`,
-      action: "승객이 서 있을 수 있으므로 출발·정차 직전 2초의 페달 조작을 더욱 부드럽게 유지하세요.",
+      action: "승객이 서 있을 수 있으므로 출발·정차 직전 2초의 페달 조작을 부드럽게 유지하세요.",
     },
   ];
 
   const passengerAdvice = new Set<string>();
-  for (const event of [...events, ...comfortEvents]) {
-    if (event.type === "rapidAcceleration" || event.type === "rapidStart" || event.type === "comfortAccel") {
+  for (const event of events) {
+    if (event.type === "rapidAcceleration" || event.type === "rapidStart") {
       passengerAdvice.add(
         "급한 출발·가속은 서 있는 승객의 균형 유지에 부담을 줄 수 있습니다. 출발 전 승하차 상태를 확인하고 가속을 점진적으로 높이세요.",
       );
-    } else if (event.type === "rapidDeceleration" || event.type === "rapidStop" || event.type === "comfortBrake") {
+    } else if (event.type === "rapidDeceleration" || event.type === "rapidStop") {
       passengerAdvice.add(
-        "강한 감속은 승객이 앞으로 쏠리는 원인이 됩니다. 전방 상황을 일찍 확인해 여유 있게 감속하되, 긴급 상황에서는 사고 회피 제동이 우선입니다.",
+        "급한 감속은 승객이 앞으로 쏠리는 원인이 됩니다. 전방 상황을 일찍 확인해 여유 있게 감속하되, 긴급 상황에서는 사고 회피 제동이 우선입니다.",
       );
     } else if (
       event.type === "rapidLeftTurn" ||
       event.type === "rapidRightTurn" ||
       event.type === "rapidUTurn" ||
-      event.type === "comfortCorner"
+      event.type === "rapidLaneChange"
     ) {
       passengerAdvice.add(
-        "회전 중에는 승객이 옆으로 쏠릴 수 있습니다. 진입 전에 속도를 조절하고 회전 중 급한 가감속을 줄이세요.",
+        "급한 회전·진로변경 중에는 승객이 옆으로 쏠릴 수 있습니다. 진입 전에 속도를 조절하고 회전 중 급한 가감속을 줄이세요.",
       );
     } else {
       passengerAdvice.add(
@@ -852,7 +831,7 @@ export function buildDrivingReport(input: {
 
   if (passengerAdvice.size === 0) {
     passengerAdvice.add(
-      "검출된 위험운전 후보가 없더라도 승객의 편안함이 완전히 보장되는 것은 아닙니다. 점진적 가감속과 승하차 확인을 기본 원칙으로 유지하세요.",
+      "검출된 10대 위험운전행동이 없더라도 승객의 편안함이 완전히 보장되는 것은 아닙니다. 점진적 가감속과 승하차 확인을 기본 원칙으로 유지하세요.",
     );
   }
 
@@ -864,25 +843,13 @@ export function buildDrivingReport(input: {
     );
   } else {
     keyInsights.push(
-      "10대 위험운전행동 공식 임계치에 해당하는 항목은 검출되지 않았습니다.",
+      "10대 위험운전행동 공식 임계치에 해당하는 항목이 검출되지 않았습니다.",
     );
   }
 
-  if (comfortEvents.length > 0) {
-    const brakeC = comfortEvents.filter((e) => e.type === "comfortBrake").length;
-    const cornerC = comfortEvents.filter((e) => e.type === "comfortCorner").length;
-    const parts = [
-      brakeC > 0 ? `강한 감속 ${brakeC}건` : "",
-      cornerC > 0 ? `선회 주의 ${cornerC}건` : "",
-    ].filter(Boolean);
-    keyInsights.push(
-      `공식 위험 임계치 미만이지만 승객 배려가 필요한 장면 ${comfortEvents.length}건${parts.length ? `(${parts.join(", ")})` : ""}이 관측되었습니다. 교육장 저속 주행에서도 승차감을 더 높일 수 있습니다.`,
-    );
-  } else if (events.length === 0) {
-    keyInsights.push(
-      `가감속 완만성 비율(큰 속도변화 ${metrics.harshRatioPct}%)이 안정적입니다. 정차 시 승객 확인과 방향지시등 습관을 함께 유지하세요.`,
-    );
-  }
+  keyInsights.push(
+    `유효 이동 시간 중 큰 속도 변화 비율은 ${metrics.harshRatioPct}%이며, 정차 ${metrics.stopCount}회·최고속도 ${metrics.maxSpeedKph ?? "-"}km/h가 기록되었습니다.`,
+  );
 
   const drivingType = {
     label:
@@ -890,9 +857,7 @@ export function buildDrivingReport(input: {
         ? "우선 보완 필요"
         : events.length === 1
           ? "부분 보완 권장"
-          : comfortEvents.length >= 3
-            ? "승차감 세밀화 권장"
-            : "안정 주행형",
+          : "안정 주행형",
     strength:
       speedCount === 0 && input.defaultSpeedLimitKph !== null
         ? "제한속도 준수 양호"
@@ -902,11 +867,7 @@ export function buildDrivingReport(input: {
     improve:
       events.length > 0
         ? events[0].name
-        : comfortBrakeCount > 0
-          ? "정차 전 감속 여유"
-          : comfortCornerCount > 0
-            ? "회전 진입 전 감속"
-            : "사각지대·승객 확인 유지",
+        : "사각지대·승객 확인 유지",
   };
 
   limitations.add(
@@ -932,12 +893,12 @@ export function buildDrivingReport(input: {
     metrics,
     risk10Summary,
     domainScores,
-    coachingCards: buildCoachingCards(events, comfortEvents),
-    passengerPersonas: buildPassengerPersonas(events, comfortEvents),
+    coachingCards: buildCoachingCards(events, []),
+    passengerPersonas: buildPassengerPersonas(events, []),
 
     summary:
       `전체 주행 ${(metrics.totalDistanceM / 1000).toFixed(2)}km (${formatClock(metrics.durationSeconds)})에서 ` +
-      `10대 위험운전행동 ${events.length}건, 승객 배려 주의 ${comfortEvents.length}건을 확인했습니다.`,
+      `10대 위험운전행동 ${events.length}건을 검출했습니다.`,
     keyInsights,
     drivingType,
 

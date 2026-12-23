@@ -160,10 +160,7 @@ export async function POST(request: Request) {
       defaultSpeedLimitKph,
     });
 
-    const featured = [
-      ...report.events,
-      ...report.comfortEvents.slice(0, Math.max(0, 6 - report.events.length)),
-    ].slice(0, 6);
+    const featured = report.events.slice(0, 6);
 
     await Promise.all(
       featured.map(async (event) => {

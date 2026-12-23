@@ -269,8 +269,18 @@ export function importMeasurements(
   raw: unknown,
   options: ImportOptions,
 ): ImportedSession[] {
-  // 스마트폰 배열과 기존 단일 세션 모두 지원합니다.
-  const records = Array.isArray(raw) ? raw : [raw];
+  // APK 권장 래퍼 형식 지원: { cohortId, studentNumber, tracks: [...] }
+  let wrapperRecorder: { cohortId: string; studentNumber: string } | null = null;
+  let records: unknown[];
+
+  if (Array.isArray(raw)) {
+    records = raw;
+  } else if (isObject(raw) && Array.isArray(raw.tracks)) {
+    wrapperRecorder = readRecorderStudent(raw);
+    records = raw.tracks;
+  } else {
+    records = [raw];
+  }
 
   if (records.length === 0) {
     throw new Error("측정 기록이 없습니다.");
@@ -385,15 +395,10 @@ export function importMeasurements(
     const existingSource = existingMetadata.source;
     const existingSpeedSource = existingMetadata.speedSource;
 
-    const recorder = readRecorderStudent(record);
-    const participantCode = resolveParticipantCode(
-      record,
-      options.participantCode,
-    );
-
-    if (!participantCode) {
-      throw new Error("교육기수와 교육생번호를 확인해주세요.");
-    }
+    const recorder = readRecorderStudent(record) ?? wrapperRecorder;
+    const participantCode = recorder
+      ? `${recorder.cohortId}:${recorder.studentNumber}`
+      : resolveParticipantCode(record, options.participantCode || `unassigned:track-${recordIndex + 1}`);
 
     const measurement: Measurement = {
       schemaVersion: "1.0",

@@ -49,13 +49,7 @@ export async function POST(request: Request) {
 
     const report = buildDiagnosticReport(body);
 
-    const featured = [
-      ...report.driving.events,
-      ...report.driving.comfortEvents.slice(
-        0,
-        Math.max(0, 6 - report.driving.events.length),
-      ),
-    ].slice(0, 6);
+    const featured = report.driving.events.slice(0, 6);
 
     await Promise.all(
       featured.map(async (event) => {

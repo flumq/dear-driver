@@ -15,7 +15,7 @@ import {
   View,
 } from "@react-pdf/renderer";
 
-import type { DiagnosticReport } from "@/lib/assessment/identity";
+import { formatCohortDisplay, type DiagnosticReport } from "@/lib/assessment/identity";
 import type {
   CoachingCard,
   DrivingReportData,
@@ -754,10 +754,12 @@ export default function DiagnosticPdf({
   const peerStats = diagnostic ? data.peerStats : null;
 
   const cohortLabel = diagnostic
-    ? data.student.cohortId
+    ? formatCohortDisplay(data.student.cohortId)
     : data.cohortLabel ?? "미등록";
   const studentNumber = diagnostic
-    ? data.student.studentNumber
+    ? data.student.cohortId === "unassigned" && data.student.studentNumber === "000"
+      ? "미지정"
+      : data.student.studentNumber
     : data.studentNumber ?? "미등록";
   const evaluatorName = diagnostic
     ? data.instructorOpinions[0]?.evaluatorName ?? data.evaluatorName
@@ -803,11 +805,8 @@ export default function DiagnosticPdf({
       : []),
   ];
 
-  // 페이지 3~4: 10대 위험행동 우선 + 승객 배려 주의 구간 (최대 6개 카드, 페이지당 3개)
-  const featuredEvents = [
-    ...report.events,
-    ...report.comfortEvents.slice(0, Math.max(0, 6 - report.events.length)),
-  ].slice(0, 6);
+  // 페이지 3~4: 10대 위험행동 이벤트만 표시 (최대 6개 카드, 페이지당 3개)
+  const featuredEvents = report.events.slice(0, 6);
   const eventPages = chunk(featuredEvents, 3);
 
   const primaryScore = obsScore100 ?? report.metrics.smoothnessScore;
@@ -883,7 +882,7 @@ export default function DiagnosticPdf({
               </Text>
             </View>
             <Text style={{ fontSize: 7.2, color: C.muted, marginTop: 4 }}>
-              10대 위험행동 {report.events.length}건 · 승객 배려 주의 {report.comfortEvents.length}건 · 정차 {report.metrics.stopCount}회
+              10대 위험행동 {report.events.length}건 · 정차 {report.metrics.stopCount}회 · 최고 {report.metrics.maxSpeedKph ?? "-"}km/h
             </Text>
           </View>
 
@@ -1144,7 +1143,7 @@ export default function DiagnosticPdf({
           <SectionHeading num="03" title={tpl.sections.events} />
           <View style={s.insightBox}>
             <Text style={s.insightText}>
-              이번 기록에서 10대 위험행동 또는 승객 배려 주의 구간이 검출되지 않았습니다. 현재의 안정적인 속도 흐름을 유지하며 승하차 안전 확인을 지속하세요.
+              이번 기록에서 10대 위험운전행동이 검출되지 않았습니다. 현재의 안정적인 속도 흐름을 유지하며 승하차 안전 확인을 지속하세요.
             </Text>
           </View>
           <Footer evaluator={evaluatorName} />

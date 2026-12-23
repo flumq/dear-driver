@@ -1,9 +1,6 @@
 "use client";
-import DrivingReviewPanel from "@/components/DrivingReviewPanel";
-import SmartphoneImportPanel from "@/components/SmartphoneImportPanel";
-import RiskAnalysisPanel from "@/components/RiskAnalysisPanel";
-import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ChangeEvent } from "react";
 import {
@@ -11,235 +8,216 @@ import {
   ArrowRight,
   ClipboardCheck,
   Download,
+  FileSpreadsheet,
   FlaskConical,
   LayoutDashboard,
   Map as MapIcon,
+  Trash2,
   Upload,
   UserRound,
 } from "lucide-react";
 
+import UnifiedCourseZoneEditor from "@/components/UnifiedCourseZoneEditor";
+import { useAssessmentWorkspace } from "@/components/AssessmentWorkspaceProvider";
 import {
-  defaultObservation,
   downloadJson,
-  hasGps,
-  inspectGps,
-  observationItems,
-  parseMeasurement,
-  routeLengthM,
-  type Coordinate,
-  type CourseSection,
   type DrivingSample,
   type Measurement,
 } from "@/lib/driving";
+import { formatCohortDisplay } from "@/lib/assessment/identity";
+import {
+  downloadObservationTemplate,
+  parseObservationExcel,
+} from "@/lib/assessment/excel-import";
+import {
+  importMeasurements,
+  inspectQuality,
+  type ImportedSession,
+} from "@/lib/smartphone-import";
 
-const CourseMap = dynamic(() => import("@/components/CourseMap"), {
-  ssr: false,
-  loading: () => <div className="map-loading">지도를 불러오는 중입니다.</div>,
-});
+const SAMPLE_GPS_URL = "/assets/aistudio/gps_tracks_1797985753279_0263fdbb.json";
 
 const menus = [
   { id: "home", label: "메인 홈", icon: LayoutDashboard },
   { id: "input", label: "데이터 입력", icon: Upload },
   { id: "diagnosis", label: "진단하기", icon: ClipboardCheck },
-  { id: "course", label: "코스·구간 설정", icon: MapIcon },
+  { id: "course", label: "코스·주의시설 설정", icon: MapIcon },
   { id: "simulation", label: "시뮬레이션 테스트", icon: FlaskConical },
 ] as const;
 
 type MenuId = (typeof menus)[number]["id"];
 type DataTab = "measurement" | "observation";
 
-const STORAGE_KEY = "dear-driver-settings-v1";
-
-function isValidSection(value: unknown): value is CourseSection {
-  if (typeof value !== "object" || value === null) return false;
-
-  const section = value as Partial<CourseSection>;
-
-  return (
-    typeof section.id === "string" &&
-    typeof section.name === "string" &&
-    typeof section.widthM === "number" &&
-    Number.isFinite(section.widthM) &&
-    section.widthM > 0 &&
-    typeof section.speedReferenceKph === "number" &&
-    Number.isFinite(section.speedReferenceKph) &&
-    section.speedReferenceKph > 0 &&
-    typeof section.enabled === "boolean" &&
-    Array.isArray(section.points) &&
-    section.points.length >= 2 &&
-    section.points.every(
-      (point: Coordinate) =>
-        point &&
-        typeof point.lat === "number" &&
-        Number.isFinite(point.lat) &&
-        Math.abs(point.lat) <= 90 &&
-        typeof point.lng === "number" &&
-        Number.isFinite(point.lng) &&
-        Math.abs(point.lng) <= 180,
-    )
-  );
+function formatDuration(seconds: number) {
+  const whole = Math.max(0, Math.round(seconds));
+  const mm = String(Math.floor(whole / 60)).padStart(2, "0");
+  const ss = String(whole % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
 }
 
 export default function DashboardPage() {
+  const router = useRouter();
+  const {
+    drivingSessions,
+    setDrivingSessions,
+    addDrivingSessions,
+    activeSessionIndex,
+    setActiveSessionIndex,
+    activeMeasurement,
+    excelRows,
+    setExcelRows,
+    excelFileName,
+    setExcelFileName,
+    excelWarnings,
+    setExcelWarnings,
+    sections,
+    zones,
+  } = useAssessmentWorkspace();
+
   const [menu, setMenu] = useState<MenuId>("home");
   const [dataTab, setDataTab] = useState<DataTab>("measurement");
-  const [measurement, setMeasurement] = useState<Measurement | null>(null);
-  const [sections, setSections] = useState<CourseSection[]>([]);
-  const [observation, setObservation] = useState<number[]>([
-    ...defaultObservation,
-  ]);
-  const router = useRouter();
-  const [storageReady, setStorageReady] = useState(false);
+  const [assumeKoreaTime, setAssumeKoreaTime] = useState(true);
   const [notice, setNotice] = useState("");
-
-  const [drawing, setDrawing] = useState(false);
-  const [draft, setDraft] = useState<Coordinate[]>([]);
-  const [selectedCoordinate, setSelectedCoordinate] =
-    useState<Coordinate | null>(null);
-
-  const [sectionName, setSectionName] = useState("");
-  const [widthM, setWidthM] = useState("18");
-  const [speedReference, setSpeedReference] = useState("30");
-  const [fitRequest, setFitRequest] = useState(0);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-
-      if (saved) {
-        const parsed = JSON.parse(saved);
-
-        queueMicrotask(() => {
-          if (Array.isArray(parsed.sections)) {
-            setSections(parsed.sections.filter(isValidSection));
-          }
-
-          if (
-            Array.isArray(parsed.observation) &&
-            parsed.observation.length === observationItems.length &&
-            parsed.observation.every(
-              (score: unknown, index: number) =>
-                typeof score === "number" &&
-                Number.isInteger(score) &&
-                score % 5 === 0 &&
-                score >= 0 &&
-                score <= observationItems[index].max,
-            )
-          ) {
-            setObservation(parsed.observation);
-          }
-
-          setStorageReady(true);
-        });
-      } else {
-        queueMicrotask(() => setStorageReady(true));
-      }
-    } catch {
-      queueMicrotask(() => {
-        setNotice("저장된 설정을 읽지 못했습니다. 기본 설정으로 시작합니다.");
-        setStorageReady(true);
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!storageReady) return;
-
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ sections, observation }),
-      );
-    } catch {
-      queueMicrotask(() => {
-        setNotice("브라우저에 설정을 저장하지 못했습니다. JSON으로 백업해주세요.");
-      });
-    }
-  }, [sections, observation, storageReady]);
-
-  const observationTotal = observation.reduce((sum, value) => sum + value, 0);
-  const normalizedScore = (observationTotal / 60) * 100;
-
-  const inspection = useMemo(
-    () => (measurement ? inspectGps(measurement, sections) : null),
-    [measurement, sections],
-  );
 
   const activeLabel =
     menus.find((item) => item.id === menu)?.label ?? "메인 홈";
 
+  const totalSamples = useMemo(
+    () =>
+      drivingSessions.reduce(
+        (sum, session) => sum + session.measurement.samples.length,
+        0,
+      ),
+    [drivingSessions],
+  );
+
+  const excelAverage = useMemo(() => {
+    const valid = excelRows.filter((r) => r.totalScore !== null);
+    if (valid.length === 0) return null;
+    return (
+      valid.reduce((sum, r) => sum + (r.totalScore ?? 0), 0) / valid.length
+    ).toFixed(1);
+  }, [excelRows]);
+
   function navigate(next: MenuId) {
-  if (next === "diagnosis") {
-    router.push("/reports/diagnose");
-    return;
+    if (next === "diagnosis") {
+      router.push("/reports/diagnose");
+      return;
+    }
+
+    setMenu(next);
+    setNotice("");
   }
 
-  setMenu(next);
-  setNotice("");}
-
-
-  async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  async function handleJsonUpload(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    if (files.length === 0) return;
 
     try {
-      if (file.size > 10 * 1024 * 1024) {
-        throw new Error("10MB 이하의 JSON 파일을 선택해주세요.");
+      const importedAll: ImportedSession[] = [];
+
+      for (const file of files) {
+        if (file.size > 10 * 1024 * 1024) {
+          throw new Error(`${file.name}: 10MB 이하의 JSON 파일을 선택해주세요.`);
+        }
+        const raw: unknown = JSON.parse(await file.text());
+        const imported = importMeasurements(raw, {
+          participantCode: "",
+          assumeKoreaTime,
+        });
+        importedAll.push(...imported);
       }
 
-      const parsed = parseMeasurement(JSON.parse(await file.text()));
+      addDrivingSessions(importedAll);
+      setActiveSessionIndex(drivingSessions.length);
 
-      setMeasurement(parsed);
-      setNotice(`${parsed.sessionId}: 측정 자료를 불러왔습니다.`);
+      const parsedStudents = importedAll.filter(
+        (item) =>
+          item.measurement.cohortId && item.measurement.studentNumber,
+      ).length;
+
+      setNotice(
+        `${importedAll.length}개 주행 GPS 기록을 불러왔습니다` +
+          (parsedStudents > 0
+            ? ` (기수·번호 자동 인식 ${parsedStudents}건).`
+            : " (파일 내 기수·번호 미포함 — 진단하기 화면에서 그대로 분석할 수 있습니다)."),
+      );
     } catch (error) {
       setNotice(
-        error instanceof Error ? error.message : "파일을 읽지 못했습니다.",
+        error instanceof Error ? error.message : "JSON 파일을 읽지 못했습니다.",
       );
     } finally {
       event.target.value = "";
     }
   }
 
-  function saveSection() {
-    const width = Number(widthM);
-    const speed = Number(speedReference);
-
-    if (
-      !sectionName.trim() ||
-      draft.length < 2 ||
-      routeLengthM(draft) < 1 ||
-      !Number.isFinite(width) ||
-      width <= 0 ||
-      !Number.isFinite(speed) ||
-      speed <= 0
-    ) {
-      setNotice("이름, 유효한 폭·속도 참고값, 길이 1m 이상의 구간을 지정해주세요.");
-      return;
+  async function loadSampleTrack() {
+    try {
+      const response = await fetch(SAMPLE_GPS_URL);
+      if (!response.ok) {
+        throw new Error("샘플 GPS 파일을 불러오지 못했습니다.");
+      }
+      const raw: unknown = await response.json();
+      const imported = importMeasurements(raw, {
+        participantCode: "",
+        assumeKoreaTime,
+      });
+      setDrivingSessions(imported);
+      setActiveSessionIndex(0);
+      setNotice(
+        "첨부된 샘플 GPS 주행 기록을 불러왔습니다. 진단하기로 이동하면 지도와 10대 위험행동 결과를 바로 확인할 수 있습니다.",
+      );
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : "샘플을 불러오지 못했습니다.",
+      );
     }
+  }
 
-    setSections((previous) => [
-      ...previous,
-      {
-        id: crypto.randomUUID(),
-        name: sectionName.trim(),
-        widthM: width,
-        speedReferenceKph: speed,
-        enabled: true,
-        points: [...draft],
-      },
-    ]);
+  function removeSession(index: number) {
+    const next = drivingSessions.filter((_, idx) => idx !== index);
+    setDrivingSessions(next);
+    if (activeSessionIndex >= next.length) {
+      setActiveSessionIndex(Math.max(0, next.length - 1));
+    }
+  }
 
-    setDraft([]);
-    setDrawing(false);
-    setSectionName("");
-    setNotice("구간을 저장했습니다.");
+  async function handleExcelUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    try {
+      if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+        throw new Error("엑셀(.xlsx, .xls) 또는 CSV 파일을 선택해주세요.");
+      }
+
+      const bytes = await file.arrayBuffer();
+      const parsed = parseObservationExcel(bytes);
+
+      setExcelRows(parsed.rows);
+      setExcelFileName(file.name);
+      setExcelWarnings(parsed.warnings);
+
+      setNotice(
+        `${file.name}: 총 ${parsed.rows.length}명의 승객보호 관찰일지를 불러왔습니다. 진단하기 화면에서 자동 연결됩니다.`,
+      );
+    } catch (error) {
+      setExcelRows([]);
+      setExcelFileName("");
+      setExcelWarnings([]);
+      setNotice(
+        error instanceof Error ? error.message : "엑셀 파일을 읽지 못했습니다.",
+      );
+    } finally {
+      event.target.value = "";
+    }
   }
 
   function generateSimulation() {
     const section = sections.find((item) => item.enabled);
 
     if (!section) {
-      setNotice("코스·구간 설정에서 사용할 구간을 먼저 그려주세요.");
+      setNotice("코스·주의시설 설정에서 사용할 코스 구간(선)을 먼저 그려주세요.");
       return;
     }
 
@@ -251,14 +229,9 @@ export default function DashboardPage() {
       const from = points[segment - 1];
       const to = points[segment];
 
-      const dx =
-        (to.lng - from.lng) *
-        Math.cos((from.lat * Math.PI) / 180);
-
+      const dx = (to.lng - from.lng) * Math.cos((from.lat * Math.PI) / 180);
       const dy = to.lat - from.lat;
-
-      const headingDeg =
-        ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+      const headingDeg = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
 
       for (let step = 0; step < 10; step += 1) {
         const ratio = step / 10;
@@ -271,8 +244,6 @@ export default function DashboardPage() {
           speedKph: index % 20 < 5 ? 15 : 25,
           rpm: 1200,
           brakePressed: index % 20 < 5,
-
-          // 추가: 가상 센서값
           headingDeg,
           gpsAccuracyM: 3,
         });
@@ -280,7 +251,6 @@ export default function DashboardPage() {
     }
 
     const endpoint = points[points.length - 1];
-
     samples.push({
       timestamp: new Date(start + samples.length * 1000).toISOString(),
       lat: endpoint.lat,
@@ -292,35 +262,54 @@ export default function DashboardPage() {
       gpsAccuracyM: 3,
     });
 
-    setMeasurement({
+    const measurement: Measurement = {
       schemaVersion: "1.0",
       sessionId: `SIM-${start}`,
-      participantCode: "TEST-001",
+      participantCode: "unassigned:SIM-001",
+      name: `시뮬레이션 (${section.name})`,
       samples,
-    });
+      metadata: {
+        source: "simulation",
+        speedSource: "gps",
+        headingSource: "measured",
+        originalTimeZone: "explicit",
+        importedAt: new Date(start).toISOString(),
+      },
+    };
+
+    setDrivingSessions([
+      {
+        measurement,
+        quality: inspectQuality(samples),
+        warnings: [
+          "코스 기반 UI 테스트용 가상 데이터입니다. 실제 차량 거동과 다릅니다.",
+        ],
+      },
+    ]);
+    setActiveSessionIndex(0);
 
     setNotice(
-      "가상 데이터를 생성했습니다. GPS 이동과 차속은 물리적으로 동기화하지 않은 UI 테스트 자료입니다.",
+      "가상 주행 데이터를 생성해 작업공간에 저장했습니다. 진단하기 화면으로 이동해 확인할 수 있습니다.",
     );
   }
 
   const statItems = [
     {
-      label: "입력한 교육생",
-      value: measurement ? "1명" : "0명",
-      detail: "현재 불러온 대상자 기준",
-      icon: UserRound,
-    },
-    {
-      label: "측정 기록",
-      value: measurement ? "1건" : "0건",
-      detail: `${measurement?.samples.length ?? 0}개 샘플`,
+      label: "주행 GPS 기록",
+      value: `${drivingSessions.length}건`,
+      detail: `총 ${totalSamples}개 샘플`,
       icon: Activity,
     },
     {
-      label: "등록 구간",
-      value: `${sections.length}개`,
-      detail: "브라우저에 저장",
+      label: "관찰일지 엑셀",
+      value: `${excelRows.length}명`,
+      detail: excelFileName || "엑셀 미업로드",
+      icon: FileSpreadsheet,
+    },
+    {
+      label: "코스·주의시설",
+      value: `${sections.length + zones.length}개`,
+      detail: `코스 ${sections.length} · 시설 ${zones.length}`,
       icon: MapIcon,
     },
   ];
@@ -359,8 +348,8 @@ export default function DashboardPage() {
         <div className="sidebar-note">
           <Activity size={18} />
           <div>
-            <strong>GPS 분석 프로토타입</strong>
-            <p>서버·실제 장비 미연결</p>
+            <strong>실시간 작업공간 연동</strong>
+            <p>입력 → 진단 → PDF 발급</p>
           </div>
         </div>
 
@@ -388,7 +377,11 @@ export default function DashboardPage() {
         {notice && (
           <div className="notice" role="status">
             <span>{notice}</span>
-            <button onClick={() => setNotice("")} aria-label="알림 닫기">
+            <button
+              type="button"
+              onClick={() => setNotice("")}
+              aria-label="알림 닫기"
+            >
               ×
             </button>
           </div>
@@ -414,33 +407,51 @@ export default function DashboardPage() {
         {menu === "home" && (
           <>
             <section className="hero">
-              <span className="pill">GPS · OBD · BRAKE</span>
+              <span className="pill">10대 위험행동 · 엑셀 일괄 관찰일지</span>
               <h2>
-                측정부터 코스 분석까지
+                데이터 입력부터 진단지 발급까지
                 <br />
-                하나의 흐름으로 관리하세요.
+                하나의 흐름으로 연결됩니다.
               </h2>
               <p>
-                교육장 지도에 구간을 설정하고,
+                GPS JSON 파일에서 기수·번호를 자동 인식하고, 9열 관찰일지 엑셀과
                 <br />
-                앱에서 측정한 GPS 데이터를 비교할 수 있습니다.
+                통합 코스·주의시설 지도를 바로 진단 화면으로 전달합니다.
               </p>
 
-              <button
-                className="button primary"
-                onClick={() => navigate("course")}
-              >
-                코스 설정 시작 <ArrowRight size={18} />
-              </button>
+              <div className="map-toolbar">
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => navigate("input")}
+                >
+                  데이터 입력 시작 <ArrowRight size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => navigate("course")}
+                >
+                  코스·주의시설 설정
+                </button>
+              </div>
             </section>
 
             <section className="card overview-card">
-              <h2>권장 테스트 순서</h2>
+              <h2>권장 진행 순서</h2>
               <ol className="guide-list">
-                <li>코스·구간 설정에서 지도에 기준선을 그립니다.</li>
-                <li>시뮬레이션에서 가상 GPS 데이터를 생성합니다.</li>
-                <li>데이터 입력에서 관찰일지를 작성합니다.</li>
-                <li>진단하기에서 구간 포함 여부를 확인합니다.</li>
+                <li>
+                  코스·주의시설 설정에서 주행 코스 구간(선)과 정류장·정지선·어린이보호구역
+                  등 주의시설(원형 구역)을 한 지도에서 등록합니다.
+                </li>
+                <li>
+                  데이터 입력에서 측정 앱 GPS JSON 파일(여러 개 가능)과 9열 승객보호
+                  관찰일지 엑셀 파일을 업로드합니다.
+                </li>
+                <li>
+                  진단하기 화면으로 이동하면 업로드한 데이터와 기수·번호가 자동으로
+                  연결되어 10대 위험행동 분석과 PDF 리포트를 발급할 수 있습니다.
+                </li>
               </ol>
             </section>
           </>
@@ -452,376 +463,314 @@ export default function DashboardPage() {
               <div>
                 <h2>진단에 필요한 자료를 입력하세요</h2>
                 <p className="muted">
-                  측정 기록을 불러오고 평가자의 관찰일지를 입력합니다.
+                  여기서 올린 GPS JSON과 관찰일지 엑셀은 진단하기 화면에 자동으로
+                  공유됩니다.
                 </p>
               </div>
 
               <button
+                type="button"
                 className="button primary"
-                disabled={!measurement}
+                disabled={drivingSessions.length === 0}
                 onClick={() => navigate("diagnosis")}
               >
                 진단하기로 이동 <ArrowRight size={17} />
               </button>
-
             </section>
 
             <div className="data-tabs" role="tablist" aria-label="입력 자료 종류">
               <button
+                type="button"
                 role="tab"
                 aria-selected={dataTab === "measurement"}
                 className={dataTab === "measurement" ? "selected" : ""}
                 onClick={() => setDataTab("measurement")}
               >
-                1. 스마트폰·차량 측정
+                1. 주행 GPS JSON 업로드 ({drivingSessions.length})
               </button>
 
               <button
+                type="button"
                 role="tab"
                 aria-selected={dataTab === "observation"}
                 className={dataTab === "observation" ? "selected" : ""}
                 onClick={() => setDataTab("observation")}
               >
-                2. 승객보호 관찰일지
+                2. 승객보호 관찰일지 엑셀 ({excelRows.length})
               </button>
             </div>
 
             {dataTab === "measurement" ? (
-              <SmartphoneImportPanel
-                onSelectMeasurement={setMeasurement}
-              />
-            ) : (
               <section className="card">
                 <div className="card-heading">
                   <div>
-                    <h2>승객보호 관찰일지</h2>
+                    <h2>주행 GPS JSON 업로드</h2>
                     <p className="muted">
-                      아래 선택지는 UI 초안입니다. 실제 평가 규정에 맞춰 확정하세요.
+                      파일 상단의 <code>cohortId</code>(교육기수)와{" "}
+                      <code>studentNumber</code>(교육생 번호)를 자동 파싱합니다.
                     </p>
                   </div>
                 </div>
 
-                <div className="table-wrapper">
-                  <table className="observation-table">
-                    <thead>
-                      <tr>
-                        <th>관찰 항목</th>
-                        <th>평가자 입력</th>
-                        <th>배점</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {observationItems.map((item, index) => (
-                        <tr key={item.id}>
-                          <th scope="row">{item.label}</th>
-                          <td>
-                            <select
-                              aria-label={item.label}
-                              value={observation[index]}
-                              onChange={(event) => {
-                                const score = Number(event.target.value);
-                                setObservation((previous) =>
-                                  previous.map((value, itemIndex) =>
-                                    itemIndex === index ? score : value,
-                                  ),
-                                );
-                              }}
-                            >
-                              {Array.from(
-                                { length: item.max / 5 + 1 },
-                                (_, step) => step * 5,
-                              ).map((score) => (
-                                <option key={score} value={score}>
-                                  {score}점
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td>{item.max}점</td>
-                        </tr>
-                      ))}
+                <div className="map-toolbar">
+                  <label className="button primary file-label">
+                    주행 JSON 파일 선택 (복수 가능)
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      multiple
+                      onChange={handleJsonUpload}
+                    />
+                  </label>
 
-                      <tr>
-                        <th scope="row">관찰일지 합계</th>
-                        <td>
-                          <strong>{observationTotal}점</strong>
-                        </td>
-                        <td>60점</td>
-                      </tr>
-                    </tbody>
-                  </table>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={loadSampleTrack}
+                  >
+                    첨부된 샘플 GPS 불러오기
+                  </button>
+
+                  {drivingSessions.length > 0 && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => {
+                        setDrivingSessions([]);
+                        setActiveSessionIndex(0);
+                        setNotice("불러온 주행 GPS 기록을 비웠습니다.");
+                      }}
+                    >
+                      전체 비우기
+                    </button>
+                  )}
                 </div>
 
-                <p className="score-description">
-                  100점 환산 {normalizedScore.toFixed(1)}점
-                  <span> / 최종 종합점수와는 별도입니다.</span>
+                <label className="risk-checkbox" style={{ marginTop: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={assumeKoreaTime}
+                    onChange={(event) => setAssumeKoreaTime(event.target.checked)}
+                  />
+                  시간대 표시가 없는 기록을 한국 표준시(+09:00)로 해석
+                </label>
+
+                <p className="helper-text" style={{ marginTop: 10 }}>
+                  권장 JSON 형식:{" "}
+                  <code>
+                    {"{ cohortId, studentNumber, tracks: [{ name, samples: [...] }] }"}
+                  </code>
+                  (기존 배열 형식도 자동 호환됩니다.)
                 </p>
 
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    setObservation([...defaultObservation])
-                  }
-                >
-                  예시값으로 초기화
-                </button>
+                {drivingSessions.length === 0 ? (
+                  <div className="empty-state" style={{ marginTop: 18 }}>
+                    <Upload size={30} />
+                    <strong>업로드된 주행 GPS 기록이 없습니다.</strong>
+                    <p className="muted">
+                      측정 앱에서 내보낸 JSON 파일을 선택하거나 샘플을 불러와 주세요.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="table-wrapper" style={{ marginTop: 18 }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>교육기수</th>
+                          <th>교육생 번호</th>
+                          <th>세션명</th>
+                          <th>샘플 수</th>
+                          <th>시간</th>
+                          <th>관리</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {drivingSessions.map((session, idx) => {
+                          const { measurement, quality } = session;
+                          const isActive = idx === activeSessionIndex;
+                          const hasIdentity =
+                            Boolean(measurement.cohortId) &&
+                            Boolean(measurement.studentNumber);
+                          return (
+                            <tr
+                              key={`${measurement.sessionId}-${idx}`}
+                              style={isActive ? { background: "#eff6ff" } : undefined}
+                            >
+                              <td>
+                                {hasIdentity
+                                  ? formatCohortDisplay(measurement.cohortId!)
+                                  : "파일 내 미지정"}
+                              </td>
+                              <td>
+                                <strong>
+                                  {measurement.studentNumber
+                                    ? `${measurement.studentNumber}번`
+                                    : "-"}
+                                </strong>
+                              </td>
+                              <td>{measurement.name ?? measurement.sessionId}</td>
+                              <td>{quality.sampleCount}개</td>
+                              <td>{formatDuration(quality.durationSeconds)}</td>
+                              <td>
+                                <div className="map-toolbar" style={{ gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className={`button ${isActive ? "primary" : "secondary"}`}
+                                    style={{ padding: "5px 10px", fontSize: 12 }}
+                                    onClick={() => setActiveSessionIndex(idx)}
+                                  >
+                                    {isActive ? "활성" : "선택"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={() => removeSession(idx)}
+                                    aria-label="기록 삭제"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="card">
+                <div className="card-heading">
+                  <div>
+                    <h2>승객보호 관찰일지 (엑셀 일괄 업로드)</h2>
+                    <p className="muted">
+                      수동 입력 대신 9열 엑셀 파일(.xlsx/.xls/.csv)로 한 번에 불러옵니다.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="map-toolbar">
+                  <label className="button primary file-label">
+                    관찰일지 엑셀 선택 (.xlsx / .csv)
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                      onChange={handleExcelUpload}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={downloadObservationTemplate}
+                  >
+                    <Download size={16} /> 9열 엑셀 양식 다운로드 (.xlsx)
+                  </button>
+
+                  {excelRows.length > 0 && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => {
+                        setExcelRows([]);
+                        setExcelFileName("");
+                        setExcelWarnings([]);
+                        setNotice("불러온 관찰일지 엑셀 데이터를 비웠습니다.");
+                      }}
+                    >
+                      전체 비우기
+                    </button>
+                  )}
+                </div>
+
+                <p className="helper-text" style={{ marginTop: 10 }}>
+                  열 구성: 1열(A) 타임스탬프 · 2열(B) 교육기수 · 3열(C) 교육생 번호 ·
+                  4~8열(D~H) 정차위치(10) / 기어·주차브레이크(10) / 방향지시등(10) /
+                  개문·승하차(10) / 시선처리(20) · 9열(I) 교수 의견
+                </p>
+
+                {excelFileName && (
+                  <p
+                    className="helper-text"
+                    style={{ color: "#1d4ed8", fontWeight: 600, marginTop: 8 }}
+                  >
+                    불러온 파일: {excelFileName} · 총 {excelRows.length}명
+                    {excelAverage !== null ? ` · 평균 ${excelAverage} / 60점` : ""}
+                  </p>
+                )}
+
+                {excelWarnings.length > 0 && (
+                  <div className="analysis-notes" style={{ marginTop: 12 }}>
+                    <ul>
+                      {excelWarnings.map((warning, i) => (
+                        <li key={i}>{warning}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {excelRows.length === 0 ? (
+                  <div className="empty-state" style={{ marginTop: 18 }}>
+                    <FileSpreadsheet size={30} />
+                    <strong>업로드된 관찰일지 엑셀이 없습니다.</strong>
+                    <p className="muted">
+                      양식을 내려받아 교육생별 점수와 교수 의견을 입력한 뒤 첨부해주세요.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="table-wrapper" style={{ marginTop: 18 }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>교육기수</th>
+                          <th>교육생 번호</th>
+                          <th>합계</th>
+                          <th>교수 의견 요약</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {excelRows.map((row) => (
+                          <tr
+                            key={`${row.rowIndex}-${row.cohortId}-${row.studentNumber}`}
+                          >
+                            <td>{row.cohortLabel}</td>
+                            <td>
+                              <strong>{row.studentNumber ? `${row.studentNumber}번` : "-"}</strong>
+                            </td>
+                            <td>
+                              <strong>
+                                {row.totalScore !== null
+                                  ? `${row.totalScore} / ${row.maxScore}`
+                                  : "부분입력"}
+                              </strong>
+                            </td>
+                            <td style={{ maxWidth: 420 }}>
+                              {row.record.instructorComment
+                                ? row.record.instructorComment.slice(0, 70) +
+                                  (row.record.instructorComment.length > 70 ? "…" : "")
+                                : "-"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </section>
             )}
           </>
         )}
 
-        {menu === "course" && (
-          <div className="map-editor-grid">
-            <section className="card map-editor">
-              <div className="map-toolbar">
-                <button
-                  className={`button ${drawing ? "primary" : "secondary"}`}
-                  onClick={() => setDrawing((previous) => !previous)}
-                >
-                  {drawing ? "그리기 종료" : "구간 그리기"}
-                </button>
-
-                <button
-                  className="button secondary"
-                  disabled={!draft.length}
-                  onClick={() => setDraft((previous) => previous.slice(0, -1))}
-                >
-                  마지막 점 취소
-                </button>
-
-                <button
-                  className="button secondary"
-                  onClick={() => setDraft([])}
-                >
-                  초안 지우기
-                </button>
-
-                <button
-                  className="button secondary"
-                  disabled={!measurement?.samples.some(hasGps)}
-                  onClick={() => setFitRequest((previous) => previous + 1)}
-                >
-                  측정 경로 보기
-                </button>
-              </div>
-
-              <div className="info-panel">
-                <strong>
-                  {drawing
-                    ? "지도를 클릭하여 구간 중심선을 그리세요."
-                    : "지도는 드래그로 이동하고 클릭하면 좌표를 확인합니다."}
-                </strong>
-                <p>
-                  {selectedCoordinate
-                    ? `위도 ${selectedCoordinate.lat.toFixed(7)} · 경도 ${selectedCoordinate.lng.toFixed(7)}`
-                    : "선택한 좌표가 없습니다."}
-                </p>
-              </div>
-
-              <CourseMap
-                sections={sections}
-                draft={draft}
-                drawing={drawing}
-                samples={measurement?.samples ?? []}
-                fitRequest={fitRequest}
-                onMapClick={(point) => {
-                  setSelectedCoordinate(point);
-                  if (drawing) {
-                    setDraft((previous) => [...previous, point]);
-                  }
-                }}
-              />
-
-              <p className="helper-text">
-                보라색: 저장 구간 · 청록색: 작성 중 · 주황색: 측정 GPS 경로
-              </p>
-            </section>
-
-            <aside className="card section-settings">
-              <h2>구간 이름과 검사 기준</h2>
-
-              <label>
-                구간 이름
-                <input
-                  value={sectionName}
-                  onChange={(event) => setSectionName(event.target.value)}
-                  placeholder="예: 직선 제동 구간"
-                />
-              </label>
-
-              <label>
-                적용 전체 폭(m)
-                <input
-                  type="number"
-                  min="1"
-                  value={widthM}
-                  onChange={(event) => setWidthM(event.target.value)}
-                />
-              </label>
-
-              <label>
-                교육용 속도 참고값(km/h)
-                <input
-                  type="number"
-                  min="1"
-                  value={speedReference}
-                  onChange={(event) => setSpeedReference(event.target.value)}
-                />
-              </label>
-
-              <p className="helper-text">
-                기준점 {draft.length}개 · 길이 약{" "}
-                {Math.round(routeLengthM(draft))}m
-              </p>
-
-              <button className="button primary" onClick={saveSection}>
-                새 구간 저장
-              </button>
-
-              <hr />
-
-              <h3>저장된 구간</h3>
-
-              {sections.length === 0 && (
-                <p className="muted">등록된 구간이 없습니다.</p>
-              )}
-
-              {sections.map((section) => (
-                <div className="saved-section" key={section.id}>
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={section.enabled}
-                      onChange={() =>
-                        setSections((previous) =>
-                          previous.map((item) =>
-                            item.id === section.id
-                              ? { ...item, enabled: !item.enabled }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                    <strong>{section.name}</strong>
-                  </label>
-
-                  <p>
-                    폭 {section.widthM}m ·{" "}
-                    {Math.round(routeLengthM(section.points))}m · 참고값{" "}
-                    {section.speedReferenceKph}km/h
-                  </p>
-
-                  <button
-                    className="text-button"
-                    onClick={() =>
-                      setSections((previous) =>
-                        previous.filter((item) => item.id !== section.id),
-                      )
-                    }
-                  >
-                    삭제
-                  </button>
-                </div>
-              ))}
-
-              <button
-                className="button secondary"
-                disabled={!sections.length}
-                onClick={() =>
-                  downloadJson("course-settings.json", {
-                    schemaVersion: "1.0",
-                    sections,
-                  })
-                }
-              >
-                <Download size={16} /> 코스 설정 백업
-              </button>
-            </aside>
-          </div>
-        )}
-
-        {menu === "diagnosis" && (
-          <section className="card">
-            <div className="card-heading">
-              <div>
-                <h2>GPS 구간 기초 검사</h2>
-                <p className="muted">
-                  현재 측정 데이터와 활성 구간으로 자동 계산합니다.
-                </p>
-              </div>
-            </div>
-
-            {!inspection ? (
-              <div className="empty-state">
-                <ClipboardCheck size={32} />
-                <strong>측정 데이터를 먼저 등록해주세요.</strong>
-              </div>
-            ) : (
-              <>
-                <div className="info-panel">
-                  <strong>{measurement?.sessionId}</strong>
-                  <p>측정 세션</p>
-                </div>
-
-                <div className="stats-grid">
-                  <Stat label="전체 샘플" value={`${inspection.totalCount}개`} />
-                  <Stat label="GPS 보유" value={`${inspection.gpsCount}개`} />
-                  <Stat
-                    label="GPS 미수신"
-                    value={`${inspection.missingGpsCount}개`}
-                  />
-
-                  {inspection.enabledSectionCount > 0 && (
-                    <>
-                      <Stat
-                        label="활성 구간 안"
-                        value={`${inspection.insideCount}개`}
-                      />
-                      <Stat
-                        label="활성 구간 밖"
-                        value={`${inspection.outsideCount}개`}
-                      />
-                      <Stat
-                        label="속도 참고값 초과 샘플"
-                        value={`${inspection.aboveReferenceCount}개`}
-                      />
-                    </>
-                  )}
-                </div>
-
-                {inspection.enabledSectionCount === 0 && (
-                  <p className="notice">
-                    활성 구간이 없어 구간 안/밖 검사는 수행하지 않았습니다.
-                  </p>
-                )}
-
-                <div className="info-panel">
-                  <strong>
-                    관찰일지 {observationTotal}/60점 · 환산{" "}
-                    {normalizedScore.toFixed(1)}점
-                  </strong>
-                  <p>
-                    관찰일지는 현재 브라우저의 임시 평가값입니다. 교육생별 저장과
-                    종합점수 결합은 아직 구현하지 않았습니다.
-                  </p>
-                </div>
-
-                <p className="helper-text">
-                  구간 밖 샘플은 GPS 오차, 구간 설정 오류, 실제 이탈 등 여러 원인이
-                  있을 수 있습니다. 초과 샘플 수는 초과 횟수나 지속 시간이 아닙니다.
-                </p>
-              </>
-            )}
-          </section>
-        )}
+        {menu === "course" && <UnifiedCourseZoneEditor onNotice={setNotice} />}
 
         {menu === "simulation" && (
           <section className="card">
             <div className="card-heading">
               <div>
-                <h2>설정 구간 기반 가상 GPS 생성</h2>
+                <h2>설정 코스 기반 가상 GPS 생성</h2>
                 <p className="muted">
-                  첫 번째 활성 구간을 따라 가상 측정값을 생성합니다.
+                  첫 번째 활성 코스 구간(선)을 따라 테스트용 주행 JSON을 생성합니다.
                 </p>
               </div>
             </div>
@@ -830,23 +779,27 @@ export default function DashboardPage() {
               <FlaskConical size={40} />
               <h3>실제 장비 없이 데이터 흐름 확인</h3>
               <p>
-                생성된 자료는 구간 포함 검사와 화면 확인용이며,
-                <br />
-                실제 차량의 운동이나 센서 특성을 재현하지 않습니다.
+                생성된 자료는 작업공간에 자동 등록되어 진단하기 화면에서 바로
+                확인할 수 있습니다.
               </p>
 
-              <button className="button primary" onClick={generateSimulation}>
+              <button
+                type="button"
+                className="button primary"
+                onClick={generateSimulation}
+              >
                 가상 데이터 생성
               </button>
 
-              {measurement && (
+              {activeMeasurement && (
                 <div className="map-toolbar">
                   <button
+                    type="button"
                     className="button secondary"
                     onClick={() =>
                       downloadJson(
-                        `${measurement.sessionId}.json`,
-                        measurement,
+                        `${activeMeasurement.sessionId}.json`,
+                        activeMeasurement,
                       )
                     }
                   >
@@ -854,10 +807,11 @@ export default function DashboardPage() {
                   </button>
 
                   <button
+                    type="button"
                     className="button secondary"
                     onClick={() => navigate("diagnosis")}
                   >
-                    검사 결과 보기
+                    진단하기로 이동
                   </button>
                 </div>
               )}
@@ -865,30 +819,11 @@ export default function DashboardPage() {
           </section>
         )}
 
-{(
-  menu === "course" ||
-  menu === "diagnosis"
-) && (
-  <DrivingReviewPanel
-    measurement={measurement}
-    sections={sections}
-    onSelectMeasurement={setMeasurement}
-  />
-)}
         <footer className="footer">
-          코스·관찰일지는 브라우저에 저장됩니다. 측정 데이터는 새로고침 시
-          초기화됩니다. 공식 교육 평가용이 아닌 개발 초안입니다.
+          코스 구간과 주의시설은 브라우저에 저장되며, 업로드한 주행 GPS·관찰일지
+          엑셀은 데이터 입력 화면과 진단하기 화면 사이에 실시간 연동됩니다.
         </footer>
       </main>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="stat-card">
-      <p>{label}</p>
-      <strong>{value}</strong>
     </div>
   );
 }

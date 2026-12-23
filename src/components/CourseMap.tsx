@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import {
+  Circle,
   CircleMarker,
   MapContainer,
   Polyline,
@@ -19,13 +20,16 @@ import {
   type CourseSection,
   type DrivingSample,
 } from "@/lib/driving";
+import type { DetailZone } from "@/lib/global-risk-analysis";
 
 // 첨부 화면에 표시된 좌표를 초기 중심으로 사용합니다.
 // 실제 교육장 위치·경계·주행 코스는 현장 좌표와 대조해야 합니다.
-const INITIAL_CENTER: [number, number] = [37.2338184, 126.7747757];
+const INITIAL_CENTER: [number, number] = [37.2312, 126.7798];
 
 type Props = {
   sections: CourseSection[];
+  zones?: DetailZone[];
+  draftZone?: { lat: number; lng: number; radiusM: number } | null;
   draft: Coordinate[];
   drawing: boolean;
   samples: DrivingSample[];
@@ -116,6 +120,8 @@ function FitMeasurement({
 
 export default function CourseMap({
   sections,
+  zones = [],
+  draftZone = null,
   draft,
   drawing,
   samples,
@@ -160,7 +166,45 @@ export default function CourseMap({
 
         <ClickHandler onMapClick={onMapClick} />
         <FitMeasurement samples={samples} fitRequest={fitRequest} />
-        <FocusPoint point={focusPoint} /> 
+        <FocusPoint point={focusPoint} />
+
+        {zones.map((zone) => (
+          <Circle
+            key={zone.id}
+            center={[zone.lat, zone.lng]}
+            radius={zone.radiusM}
+            pathOptions={{
+              color: zone.stopRequired ? "#d97706" : "#2563eb",
+              fillColor: zone.stopRequired ? "#f59e0b" : "#3b82f6",
+              fillOpacity: 0.16,
+              weight: 2,
+            }}
+          >
+            <Popup>
+              <strong>{zone.name}</strong>
+              <br />
+              반경: {zone.radiusM}m
+              {zone.speedLimitKph !== null ? ` · 제한 ${zone.speedLimitKph}km/h` : ""}
+              {zone.stopRequired ? " · 정지 확인 구역" : ""}
+              {zone.note ? <><br />{zone.note}</> : null}
+            </Popup>
+          </Circle>
+        ))}
+
+        {draftZone && (
+          <Circle
+            center={[draftZone.lat, draftZone.lng]}
+            radius={draftZone.radiusM}
+            pathOptions={{
+              color: "#0891b2",
+              fillColor: "#06b6d4",
+              fillOpacity: 0.2,
+              dashArray: "6 4",
+              weight: 2,
+            }}
+          />
+        )}
+
         {sections.map((section) => (
           <Polyline
             key={section.id}

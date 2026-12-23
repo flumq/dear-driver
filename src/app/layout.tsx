@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
+import AssessmentWorkspaceProvider from "@/components/AssessmentWorkspaceProvider";
 
 export const metadata: Metadata = {
   title: "Dear Driver | 운전행동 분석",
@@ -14,7 +15,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ko">
-      <body>{children}</body>
+      <body>
+        <AssessmentWorkspaceProvider>{children}</AssessmentWorkspaceProvider>
+      </body>
     </html>
   );
 }

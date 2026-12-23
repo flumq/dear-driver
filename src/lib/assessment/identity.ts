@@ -114,6 +114,34 @@ export function studentKey(student: RecorderStudent) {
   return `${student.cohortId.trim()}:${student.studentNumber.trim()}`;
 }
 
+export function normalizeCohortValue(raw: string): string {
+  const text = raw.trim();
+  if (!text) return "";
+  const lower = text.toLowerCase().replace(/\s+/g, "");
+
+  for (const cohort of COHORTS) {
+    const idNorm = cohort.id.toLowerCase().replace(/\s+/g, "");
+    const labelNorm = cohort.label.toLowerCase().replace(/\s+/g, "");
+    const numMatch = cohort.id.match(/(\d+)$/);
+    const num = numMatch?.[1];
+
+    if (
+      lower === idNorm ||
+      lower === labelNorm ||
+      (num && (lower === `${num}기` || lower === num || lower.includes(`버스${num}`)))
+    ) {
+      return cohort.id;
+    }
+  }
+
+  return text;
+}
+
+export function formatCohortDisplay(cohortId: string): string {
+  if (!cohortId || cohortId === "unassigned") return "기수 미지정";
+  return cohortById(cohortId)?.label ?? cohortId;
+}
+
 export function readRecorderStudent(record: unknown): RecorderStudent | null {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
     return null;
@@ -121,15 +149,30 @@ export function readRecorderStudent(record: unknown): RecorderStudent | null {
 
   const value = record as Record<string, unknown>;
 
+  const rawCohort =
+    value.cohortId ??
+    value.cohort ??
+    value.educationCohort ??
+    value["교육기수"] ??
+    value["기수"];
+
+  const rawNumber =
+    value.studentNumber ??
+    value.studentNo ??
+    value.traineeNumber ??
+    value["교육생번호"] ??
+    value["교육생 번호"] ??
+    value["번호"];
+
   if (
-    typeof value.cohortId !== "string" ||
-    typeof value.studentNumber !== "string"
+    (typeof rawCohort !== "string" && typeof rawCohort !== "number") ||
+    (typeof rawNumber !== "string" && typeof rawNumber !== "number")
   ) {
     return null;
   }
 
-  const cohortId = value.cohortId.trim();
-  const studentNumber = value.studentNumber.trim();
+  const cohortId = normalizeCohortValue(String(rawCohort));
+  const studentNumber = String(rawNumber).trim();
 
   if (!cohortId || !studentNumber) return null;
 
