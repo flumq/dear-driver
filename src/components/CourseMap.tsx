@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import {
   Circle,
   CircleMarker,
@@ -20,11 +20,26 @@ import {
   type CourseSection,
   type DrivingSample,
 } from "@/lib/driving";
+import { filterGpsOutliers } from "@/lib/gps-filter";
 import type { DetailZone } from "@/lib/global-risk-analysis";
 
-// 첨부 화면에 표시된 좌표를 초기 중심으로 사용합니다.
-// 실제 교육장 위치·경계·주행 코스는 현장 좌표와 대조해야 합니다.
 const INITIAL_CENTER: [number, number] = [37.2312, 126.7798];
+
+const TRACK_COLORS = [
+  "#f97316",
+  "#2563eb",
+  "#059669",
+  "#7c3aed",
+  "#db2777",
+  "#0891b2",
+];
+
+export type MapSampleTrack = {
+  id: string;
+  label: string;
+  color?: string;
+  samples: DrivingSample[];
+};
 
 type Props = {
   sections: CourseSection[];
@@ -33,6 +48,8 @@ type Props = {
   draft: Coordinate[];
   drawing: boolean;
   samples: DrivingSample[];
+  sampleTracks?: MapSampleTrack[];
+  filterGpsSpikes?: boolean;
   fitRequest: number;
   onMapClick: (point: Coordinate) => void;
 
@@ -56,11 +73,7 @@ type Props = {
   focusPoint?: Coordinate | null;
 };
 
-function FocusPoint({
-  point,
-}: {
-  point?: Coordinate | null;
-}) {
+function FocusPoint({ point }: { point?: Coordinate | null }) {
   const map = useMap();
 
   useEffect(() => {
@@ -92,10 +105,10 @@ function ClickHandler({
 }
 
 function FitMeasurement({
-  samples,
+  points,
   fitRequest,
 }: {
-  samples: DrivingSample[];
+  points: [number, number][];
   fitRequest: number;
 }) {
   const map = useMap();
@@ -103,19 +116,30 @@ function FitMeasurement({
   useEffect(() => {
     if (fitRequest === 0) return;
 
-    const points = samples
-      .filter(hasGps)
-      .map((sample): [number, number] => [sample.lat, sample.lng]);
-
     if (points.length > 0) {
       map.fitBounds(L.latLngBounds(points), {
         padding: [35, 35],
         maxZoom: 18,
       });
     }
-  }, [map, samples, fitRequest]);
+  }, [map, points, fitRequest]);
 
   return null;
+}
+
+function buildRawSegments(samples: DrivingSample[]): DrivingSample[][] {
+  const segments: DrivingSample[][] = [];
+  let current: DrivingSample[] = [];
+  for (const sample of samples) {
+    if (hasGps(sample)) {
+      current.push(sample);
+    } else if (current.length > 0) {
+      segments.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) segments.push(current);
+  return segments;
 }
 
 export default function CourseMap({
@@ -125,30 +149,54 @@ export default function CourseMap({
   draft,
   drawing,
   samples,
+  sampleTracks,
+  filterGpsSpikes = true,
   fitRequest,
   onMapClick,
   riskMarkers = [],
   riskSegments = [],
   focusPoint,
 }: Props) {
-  // GPS가 없는 지점에서 선을 끊어, 누락 구간을 실제 경로처럼 연결하지 않습니다.
-  const tracks: [number, number][][] = [];
-  let currentTrack: [number, number][] = [];
+  const processedTracks = useMemo(() => {
+    const sourceTracks: MapSampleTrack[] =
+      sampleTracks && sampleTracks.length > 0
+        ? sampleTracks
+        : samples.length > 0
+          ? [{ id: "default-track", label: "주행 경로", color: "#f97316", samples }]
+          : [];
 
-  for (const sample of samples) {
-    if (hasGps(sample)) {
-      currentTrack.push([sample.lat, sample.lng]);
-    } else if (currentTrack.length > 0) {
-      tracks.push(currentTrack);
-      currentTrack = [];
+    return sourceTracks.map((track, idx) => {
+      const color = track.color ?? TRACK_COLORS[idx % TRACK_COLORS.length];
+      if (filterGpsSpikes) {
+        const filtered = filterGpsOutliers(track.samples);
+        return {
+          id: track.id,
+          label: track.label,
+          color,
+          segments: filtered.segments,
+          cleanSamples: filtered.cleanSamples,
+        };
+      }
+      const segments = buildRawSegments(track.samples);
+      return {
+        id: track.id,
+        label: track.label,
+        color,
+        segments,
+        cleanSamples: track.samples.filter(hasGps),
+      };
+    });
+  }, [sampleTracks, samples, filterGpsSpikes]);
+
+  const fitPoints = useMemo<[number, number][]>(() => {
+    const pts: [number, number][] = [];
+    for (const track of processedTracks) {
+      for (const s of track.cleanSamples) {
+        if (hasGps(s)) pts.push([s.lat, s.lng]);
+      }
     }
-  }
-
-  if (currentTrack.length > 0) tracks.push(currentTrack);
-
-  const gpsSamples = samples.filter(hasGps);
-  const first = gpsSamples[0];
-  const last = gpsSamples[gpsSamples.length - 1];
+    return pts;
+  }, [processedTracks]);
 
   return (
     <div className={`course-map ${drawing ? "drawing" : ""}`}>
@@ -165,7 +213,7 @@ export default function CourseMap({
         />
 
         <ClickHandler onMapClick={onMapClick} />
-        <FitMeasurement samples={samples} fitRequest={fitRequest} />
+        <FitMeasurement points={fitPoints} fitRequest={fitRequest} />
         <FocusPoint point={focusPoint} />
 
         {zones.map((zone) => (
@@ -186,7 +234,12 @@ export default function CourseMap({
               반경: {zone.radiusM}m
               {zone.speedLimitKph !== null ? ` · 제한 ${zone.speedLimitKph}km/h` : ""}
               {zone.stopRequired ? " · 정지 확인 구역" : ""}
-              {zone.note ? <><br />{zone.note}</> : null}
+              {zone.note ? (
+                <>
+                  <br />
+                  {zone.note}
+                </>
+              ) : null}
             </Popup>
           </Circle>
         ))}
@@ -225,37 +278,47 @@ export default function CourseMap({
           </Polyline>
         ))}
 
-        {tracks.map((track, index) => (
-          <Polyline
-            key={index}
-            positions={track}
-            pathOptions={{
-              color: "#f97316",
-              weight: 4,
-              opacity: 0.85,
-            }}
-          />
-        ))}
+        {processedTracks.map((track) => {
+          const first = track.cleanSamples.find(hasGps);
+          const last = [...track.cleanSamples].reverse().find(hasGps);
+          return (
+            <Fragment key={track.id}>
+              {track.segments.map((seg, segIdx) => (
+                <Polyline
+                  key={`${track.id}-seg-${segIdx}`}
+                  positions={seg.filter(hasGps).map((s) => [s.lat, s.lng])}
+                  pathOptions={{
+                    color: track.color,
+                    weight: 4,
+                    opacity: 0.85,
+                  }}
+                >
+                  <Popup>{track.label}</Popup>
+                </Polyline>
+              ))}
 
-        {first && (
-          <CircleMarker
-            center={[first.lat, first.lng]}
-            radius={7}
-            pathOptions={{ color: "#15803d", fillOpacity: 1 }}
-          >
-            <Popup>첫 GPS 샘플</Popup>
-          </CircleMarker>
-        )}
+              {first && (
+                <CircleMarker
+                  center={[first.lat, first.lng]}
+                  radius={6}
+                  pathOptions={{ color: "#15803d", fillOpacity: 1 }}
+                >
+                  <Popup>{track.label} · 출발</Popup>
+                </CircleMarker>
+              )}
 
-        {last && (
-          <CircleMarker
-            center={[last.lat, last.lng]}
-            radius={7}
-            pathOptions={{ color: "#2563eb", fillOpacity: 1 }}
-          >
-            <Popup>마지막 GPS 샘플</Popup>
-          </CircleMarker>
-        )}
+              {last && (
+                <CircleMarker
+                  center={[last.lat, last.lng]}
+                  radius={6}
+                  pathOptions={{ color: "#2563eb", fillOpacity: 1 }}
+                >
+                  <Popup>{track.label} · 도착</Popup>
+                </CircleMarker>
+              )}
+            </Fragment>
+          );
+        })}
 
         <Polyline
           positions={draft.map((point) => [point.lat, point.lng])}
@@ -297,24 +360,23 @@ export default function CourseMap({
 
         {riskMarkers.map((marker) => (
           <CircleMarker
-             key={marker.id}
+            key={marker.id}
             center={[marker.lat, marker.lng]}
             radius={9}
-             pathOptions={{
-             color: marker.color ?? "#b91c1c",
-            fillColor: marker.color ?? "#ef4444",
-            fillOpacity: 0.9,
-            weight: 2,
-    }}
-  >
-    <Popup>
-      <strong>{marker.title}</strong>
-      <br />
-      {marker.description}
-    </Popup>
-  </CircleMarker>
-))}
-        <FocusPoint point={focusPoint} />
+            pathOptions={{
+              color: marker.color ?? "#b91c1c",
+              fillColor: marker.color ?? "#ef4444",
+              fillOpacity: 0.9,
+              weight: 2,
+            }}
+          >
+            <Popup>
+              <strong>{marker.title}</strong>
+              <br />
+              {marker.description}
+            </Popup>
+          </CircleMarker>
+        ))}
       </MapContainer>
     </div>
   );

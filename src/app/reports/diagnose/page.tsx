@@ -11,12 +11,14 @@ import ReportNav from "@/components/reports/ReportNav";
 import { useAssessmentWorkspace } from "@/components/AssessmentWorkspaceProvider";
 
 import type { Coordinate, DrivingSample } from "@/lib/driving";
+import { maskGpsOutliers } from "@/lib/gps-filter";
 import {
   importMeasurements,
   type ImportedSession,
 } from "@/lib/smartphone-import";
 import {
   formatCohortDisplay,
+  normalizeCohortValue,
   type AssessmentSource,
   type ObservationRecord,
   type StudentIdentity,
@@ -29,11 +31,21 @@ import {
   type ParsedExcelObservation,
 } from "@/lib/assessment/excel-import";
 import { buildDrivingReport } from "@/lib/report-builder";
+import type { MapSampleTrack } from "@/components/CourseMap";
 
 const CourseMap = dynamic(() => import("@/components/CourseMap"), {
   ssr: false,
   loading: () => <div className="map-loading">지도를 불러오는 중입니다.</div>,
 });
+
+const MAP_TRACK_COLORS = [
+  "#f97316",
+  "#2563eb",
+  "#059669",
+  "#7c3aed",
+  "#db2777",
+  "#0891b2",
+];
 
 const SAMPLE_GPS_URL = "/assets/aistudio/gps_tracks_1797985753279_0263fdbb.json";
 
@@ -65,6 +77,10 @@ export default function StudentDiagnosePage() {
   } = useAssessmentWorkspace();
 
   const [assumeKoreaTime, setAssumeKoreaTime] = useState(true);
+  const [filterCohort, setFilterCohort] = useState("");
+  const [filterStudentNumber, setFilterStudentNumber] = useState("");
+  const [selectedMapIds, setSelectedMapIds] = useState<string[] | null>(null);
+  const [filterGpsSpikes, setFilterGpsSpikes] = useState(true);
   const [manualExcelRowIndex, setManualExcelRowIndex] = useState<number | null>(
     null,
   );
@@ -78,16 +94,46 @@ export default function StudentDiagnosePage() {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [fitRequest, setFitRequest] = useState(0);
 
-  const activeSession = drivingSessions[activeSessionIndex] ?? null;
+  const hasFilterInput = Boolean(
+    filterCohort.trim() || filterStudentNumber.trim(),
+  );
 
-  const parsedCohortId = activeSession?.measurement.cohortId?.trim() ?? "";
+  // 기수·번호 필터 입력 시 해당 교육생의 주행 기록만 추려냄
+  const visibleSessions = useMemo(() => {
+    if (!hasFilterInput) return drivingSessions;
+    const normFilterCohort = filterCohort.trim()
+      ? normalizeCohortValue(filterCohort.trim())
+      : "";
+    const normFilterNum = filterStudentNumber.trim();
+
+    return drivingSessions.filter((session) => {
+      const sCohort = session.measurement.cohortId
+        ? normalizeCohortValue(session.measurement.cohortId)
+        : "";
+      const sNum = session.measurement.studentNumber?.trim() ?? "";
+
+      const cohortOk =
+        !normFilterCohort ||
+        sCohort === normFilterCohort ||
+        formatCohortDisplay(sCohort).includes(filterCohort.trim());
+      const numOk = !normFilterNum || matchStudentNumber(sNum, normFilterNum);
+
+      return cohortOk && numOk;
+    });
+  }, [drivingSessions, hasFilterInput, filterCohort, filterStudentNumber]);
+
+  const activeSession = drivingSessions[activeSessionIndex] ?? visibleSessions[0] ?? null;
+
+  const parsedCohortId =
+    activeSession?.measurement.cohortId?.trim() ||
+    (filterCohort.trim() ? normalizeCohortValue(filterCohort.trim()) : "");
   const parsedStudentNumber =
-    activeSession?.measurement.studentNumber?.trim() ?? "";
+    activeSession?.measurement.studentNumber?.trim() || filterStudentNumber.trim();
   const hasParsedIdentity = Boolean(parsedCohortId && parsedStudentNumber);
 
-  // 선택된 JSON 세션과 같은 교육생(기수+번호)의 기록을 모두 묶어서 분석
-  // 기수·번호가 없는 레거시 파일 여러 개만 올린 경우에는 전체를 시간순 반복 주행으로 비교
+  // 반복 주행 비교용: 필터 입력이 있으면 해당 교육생 전체, 아니면 선택된 교육생의 전체 기록
   const activeSessions = useMemo(() => {
+    if (hasFilterInput) return visibleSessions;
     if (!activeSession) return [];
     if (!hasParsedIdentity) {
       const allUnassigned = drivingSessions.every(
@@ -106,12 +152,32 @@ export default function StudentDiagnosePage() {
         ),
     );
   }, [
+    hasFilterInput,
+    visibleSessions,
     activeSession,
     drivingSessions,
     hasParsedIdentity,
     parsedCohortId,
     parsedStudentNumber,
   ]);
+
+  // 지도에 실제 띄울 주행 파일(회차) 목록
+  // - 기수·번호를 입력했고 별도 체크 선택이 없으면 그 사람의 모든 주행 기록을 색상별로 분리 표시
+  // - 기수·번호가 비어 있고 별도 체크 선택이 없으면 현재 선택한 1개 파일만 표시(전체가 한꺼번에 겹치지 않도록)
+  const mapSessions = useMemo(() => {
+    if (visibleSessions.length === 0) return [];
+    if (selectedMapIds !== null) {
+      const matched = visibleSessions.filter((s) =>
+        selectedMapIds.includes(s.measurement.sessionId),
+      );
+      if (matched.length > 0) return matched;
+    }
+    if (hasFilterInput) return visibleSessions;
+    if (activeSession && visibleSessions.includes(activeSession)) {
+      return [activeSession];
+    }
+    return [visibleSessions[0]];
+  }, [visibleSessions, selectedMapIds, hasFilterInput, activeSession]);
 
   // JSON의 기수·번호로 관찰일지 엑셀 행 자동 매칭 (미포함 파일은 수동 연결 선택 지원)
   const matchedExcelRow = useMemo<ParsedExcelObservation | null>(() => {
@@ -275,26 +341,68 @@ export default function StudentDiagnosePage() {
     }
   }
 
+  // 지도에 표시 중인 선택 회차 기준 GPS 이상치 마스킹 + 개별 트랙 분리
+  const mapAnalysisData = useMemo(() => {
+    const entries = mapSessions.map((session) => {
+      if (!filterGpsSpikes) {
+        return { measurement: session.measurement, removedCount: 0 };
+      }
+      const { samples, removedCount } = maskGpsOutliers(
+        session.measurement.samples,
+      );
+      return {
+        measurement: { ...session.measurement, samples },
+        removedCount,
+      };
+    });
+    return {
+      cleanedMeasurements: entries.map((e) => e.measurement),
+      totalRemovedSpikes: entries.reduce((sum, e) => sum + e.removedCount, 0),
+    };
+  }, [mapSessions, filterGpsSpikes]);
+
   const activeMeasurements = useMemo(
     () => activeSessions.map((session) => session.measurement),
     [activeSessions],
   );
 
-  // 실시간 10대 위험행동 분석 (배려주의 제외)
+  // 실시간 10대 위험행동 분석 (현재 지도에 표시된 선택 회차 기준)
   const liveReport = useMemo(() => {
-    if (activeMeasurements.length === 0) return null;
+    if (mapAnalysisData.cleanedMeasurements.length === 0) return null;
     return buildDrivingReport({
       educationNumber: activeStudentDisplayKey,
       studentName: "",
-      measurements: activeMeasurements,
+      measurements: mapAnalysisData.cleanedMeasurements,
       zones,
       defaultSpeedLimitKph,
     });
-  }, [activeMeasurements, activeStudentDisplayKey, zones, defaultSpeedLimitKph]);
+  }, [
+    mapAnalysisData.cleanedMeasurements,
+    activeStudentDisplayKey,
+    zones,
+    defaultSpeedLimitKph,
+  ]);
+
+  const mapSampleTracks = useMemo<MapSampleTrack[]>(
+    () =>
+      mapAnalysisData.cleanedMeasurements.map((m, idx) => {
+        const identity =
+          m.cohortId && m.studentNumber
+            ? `${formatCohortDisplay(m.cohortId)} ${m.studentNumber}번 · `
+            : "";
+        return {
+          id: m.sessionId,
+          label: `${identity}${m.name ?? `주행 ${idx + 1}`}`,
+          color: MAP_TRACK_COLORS[idx % MAP_TRACK_COLORS.length],
+          samples: m.samples,
+        };
+      }),
+    [mapAnalysisData.cleanedMeasurements],
+  );
 
   const allSamples = useMemo<DrivingSample[]>(
-    () => activeMeasurements.flatMap((m) => m.samples),
-    [activeMeasurements],
+    () => mapAnalysisData.cleanedMeasurements.flatMap((m) => m.samples),
+    [mapAnalysisData.cleanedMeasurements],
   );
 
   const riskMarkers = useMemo(
@@ -446,10 +554,90 @@ export default function StudentDiagnosePage() {
         </div>
 
         <p className="helper-text">
-          교육기수와 교육생 번호는 수동으로 입력하지 않고 JSON 파일 상단(
-          <code>cohortId</code>, <code>studentNumber</code>)에서 자동으로
-          읽어옵니다. 데이터 입력 화면에서 올린 파일은 여기에 자동 연동됩니다.
+          기수·번호를 입력하면 <strong>그 교육생의 주행 기록만</strong> 필터링되어
+          지도에 표시됩니다. 입력하지 않은 경우 아래 표에서 지도에 띄울 파일을
+          직접 선택할 수 있습니다.
         </p>
+
+        {/* 교육생 기수·번호 필터 입력란 */}
+        <div
+          className="map-toolbar"
+          style={{
+            marginTop: 12,
+            padding: "12px 14px",
+            borderRadius: 12,
+            background: "#f8faff",
+            border: "1px solid var(--border)",
+          }}
+        >
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+            교육 기수 검색
+            <input
+              type="text"
+              value={filterCohort}
+              onChange={(event) => {
+                setFilterCohort(event.target.value);
+                setSelectedMapIds(null);
+                setFocusPoint(null);
+                setFitRequest((n) => n + 1);
+              }}
+              placeholder="예: 30"
+              style={{ width: 90, padding: "6px 8px" }}
+            />
+          </label>
+
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+            교육생 번호 검색
+            <input
+              type="text"
+              inputMode="numeric"
+              value={filterStudentNumber}
+              onChange={(event) => {
+                setFilterStudentNumber(
+                  event.target.value.replace(/\D/g, "").slice(0, 6),
+                );
+                setSelectedMapIds(null);
+                setFocusPoint(null);
+                setFitRequest((n) => n + 1);
+              }}
+              placeholder="예: 001"
+              style={{ width: 90, padding: "6px 8px" }}
+            />
+          </label>
+
+          {hasFilterInput && (
+            <button
+              type="button"
+              className="button secondary"
+              style={{ minHeight: 34, padding: "5px 12px", fontSize: 12 }}
+              onClick={() => {
+                setFilterCohort("");
+                setFilterStudentNumber("");
+                setSelectedMapIds(null);
+                setFocusPoint(null);
+                setFitRequest((n) => n + 1);
+              }}
+            >
+              필터 초기화
+            </button>
+          )}
+
+          {visibleSessions.length > 1 && (
+            <button
+              type="button"
+              className="button secondary"
+              style={{ minHeight: 34, padding: "5px 12px", fontSize: 12 }}
+              onClick={() => {
+                setSelectedMapIds(
+                  visibleSessions.map((s) => s.measurement.sessionId),
+                );
+                setFitRequest((n) => n + 1);
+              }}
+            >
+              표시 목록 전체 지도에 보기
+            </button>
+          )}
+        </div>
 
         {drivingSessions.length === 0 ? (
           <div className="empty-state" style={{ marginTop: 14 }}>
@@ -459,28 +647,58 @@ export default function StudentDiagnosePage() {
               선택하세요.
             </p>
           </div>
+        ) : visibleSessions.length === 0 ? (
+          <div className="empty-state" style={{ marginTop: 14 }}>
+            <strong>입력하신 기수·번호와 일치하는 주행 기록이 없습니다.</strong>
+            <p className="muted">
+              기수(예: 30) 또는 교육생 번호(예: 001)를 확인하거나 필터 초기화를 눌러주세요.
+            </p>
+          </div>
         ) : (
           <div className="table-wrapper" style={{ marginTop: 14 }}>
             <table>
               <thead>
                 <tr>
+                  <th>지도 표시</th>
                   <th>인식된 교육기수</th>
                   <th>번호</th>
                   <th>세션명</th>
                   <th>샘플 수</th>
-                  <th>선택</th>
+                  <th>관리</th>
                 </tr>
               </thead>
               <tbody>
-                {drivingSessions.map((session, idx) => {
-                  const isCurrent = idx === activeSessionIndex;
+                {visibleSessions.map((session) => {
+                  const originalIdx = drivingSessions.indexOf(session);
+                  const sid = session.measurement.sessionId;
+                  const isShownOnMap = mapSessions.some(
+                    (s) => s.measurement.sessionId === sid,
+                  );
                   const cId = session.measurement.cohortId;
                   const sNo = session.measurement.studentNumber;
                   return (
                     <tr
-                      key={`${session.measurement.sessionId}-${idx}`}
-                      style={isCurrent ? { background: "#eff6ff" } : undefined}
+                      key={`${sid}-${originalIdx}`}
+                      style={isShownOnMap ? { background: "#eff6ff" } : undefined}
                     >
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`${session.measurement.name ?? sid} 지도에 표시`}
+                          checked={isShownOnMap}
+                          onChange={() => {
+                            const currentIds = mapSessions.map(
+                              (s) => s.measurement.sessionId,
+                            );
+                            const nextIds = isShownOnMap
+                              ? currentIds.filter((id) => id !== sid)
+                              : [...currentIds, sid];
+                            if (nextIds.length === 0) return;
+                            setSelectedMapIds(nextIds);
+                            setFitRequest((n) => n + 1);
+                          }}
+                        />
+                      </td>
                       <td>
                         {cId ? formatCohortDisplay(cId) : "파일 내 미지정"}
                       </td>
@@ -488,30 +706,32 @@ export default function StudentDiagnosePage() {
                         <strong>{sNo ? `${sNo}번` : "-"}</strong>
                       </td>
                       <td>
-                        {session.measurement.name ??
-                          session.measurement.sessionId}
+                        {session.measurement.name ?? sid}
                       </td>
                       <td>{session.quality.sampleCount}개</td>
                       <td>
                         <div className="map-toolbar" style={{ gap: 6 }}>
                           <button
                             type="button"
-                            className={`button ${isCurrent ? "primary" : "secondary"}`}
+                            className={`button ${isShownOnMap && mapSessions.length === 1 ? "primary" : "secondary"}`}
                             style={{ padding: "5px 10px", fontSize: 12 }}
                             onClick={() => {
-                              setActiveSessionIndex(idx);
+                              setActiveSessionIndex(originalIdx);
+                              setSelectedMapIds([sid]);
                               setSelectedEventId(null);
                               setFocusPoint(null);
                               setFitRequest((n) => n + 1);
                             }}
                           >
-                            {isCurrent ? "진단 대상" : "선택"}
+                            {isShownOnMap && mapSessions.length === 1
+                              ? "지도 표시 중"
+                              : "이 파일만 보기"}
                           </button>
                           <button
                             type="button"
                             className="text-button"
                             aria-label="세션 삭제"
-                            onClick={() => removeSession(idx)}
+                            onClick={() => removeSession(originalIdx)}
                           >
                             <Trash2 size={15} />
                           </button>
@@ -774,6 +994,69 @@ export default function StudentDiagnosePage() {
             ))}
           </div>
 
+          <div
+            className="map-toolbar"
+            style={{ marginBottom: 12, justifyContent: "space-between" }}
+          >
+            <label className="risk-checkbox">
+              <input
+                type="checkbox"
+                checked={filterGpsSpikes}
+                onChange={(event) => {
+                  setFilterGpsSpikes(event.target.checked);
+                  setFitRequest((n) => n + 1);
+                }}
+              />
+              GPS 급격히 튀는 값 자동 제거 (정확도 20m 초과 · 비정상 순간 점프 제외)
+            </label>
+            <span className="pill">
+              지도 표시 {mapSampleTracks.length}개 회차 ·{" "}
+              {filterGpsSpikes
+                ? mapAnalysisData.totalRemovedSpikes > 0
+                  ? `이상치 ${mapAnalysisData.totalRemovedSpikes}개 제거됨`
+                  : "이상치 없음"
+                : "원본 좌표 표시 중"}
+            </span>
+          </div>
+
+          {mapSampleTracks.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 8,
+                marginBottom: 12,
+              }}
+            >
+              {mapSampleTracks.map((track) => (
+                <span
+                  key={track.id}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "4px 10px",
+                    borderRadius: 999,
+                    border: "1px solid var(--border)",
+                    background: "#fff",
+                    fontSize: 12,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: "50%",
+                      background: track.color,
+                      display: "inline-block",
+                    }}
+                  />
+                  {track.label}
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="diag-map-layout">
             <div>
               <CourseMap
@@ -782,6 +1065,8 @@ export default function StudentDiagnosePage() {
                 draft={[]}
                 drawing={false}
                 samples={allSamples}
+                sampleTracks={mapSampleTracks}
+                filterGpsSpikes={filterGpsSpikes}
                 fitRequest={fitRequest}
                 onMapClick={() => {}}
                 riskMarkers={riskMarkers}
