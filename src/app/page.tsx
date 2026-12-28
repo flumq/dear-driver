@@ -572,7 +572,35 @@ export default function DashboardPage() {
                     </p>
                   </div>
                 ) : (
-                  <div className="table-wrapper" style={{ marginTop: 18 }}>
+                  <>
+                    {(() => {
+                      const counts = new Map<string, number>();
+                      drivingSessions.forEach((s) => {
+                        const c = s.measurement.cohortId;
+                        const n = s.measurement.studentNumber;
+                        if (c && n) {
+                          const key = `${formatCohortDisplay(c)} ${n}번`;
+                          counts.set(key, (counts.get(key) ?? 0) + 1);
+                        }
+                      });
+                      const repeated = Array.from(counts.entries()).filter(
+                        ([, count]) => count >= 2,
+                      );
+                      if (repeated.length === 0 && drivingSessions.length < 2) {
+                        return null;
+                      }
+                      return (
+                        <p
+                          className="helper-text"
+                          style={{ color: "#5132a0", fontWeight: 600, marginTop: 14 }}
+                        >
+                          {repeated.length > 0
+                            ? `반복 주행 감지: ${repeated.map(([label, c]) => `${label}(${c}회)`).join(", ")} — 진단하기 화면에서 시간순 개선·악화 추이를 바로 비교할 수 있습니다.`
+                            : `총 ${drivingSessions.length}건 업로드됨 — 같은 교육생의 JSON이 2건 이상이면 진단하기 화면에서 회차별 변화 분석이 자동 활성화됩니다.`}
+                        </p>
+                      );
+                    })()}
+                    <div className="table-wrapper" style={{ marginTop: 12 }}>
                     <table>
                       <thead>
                         <tr>
@@ -637,6 +665,7 @@ export default function DashboardPage() {
                       </tbody>
                     </table>
                   </div>
+                  </>
                 )}
               </section>
             ) : (

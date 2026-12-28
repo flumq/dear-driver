@@ -6,6 +6,7 @@ import type { ChangeEvent } from "react";
 import { Trash2 } from "lucide-react";
 
 import DiagnoseButton from "@/components/reports/DiagnoseButton";
+import DrivingProgressionPanel from "@/components/DrivingProgressionPanel";
 import ReportNav from "@/components/reports/ReportNav";
 import { useAssessmentWorkspace } from "@/components/AssessmentWorkspaceProvider";
 
@@ -85,9 +86,17 @@ export default function StudentDiagnosePage() {
   const hasParsedIdentity = Boolean(parsedCohortId && parsedStudentNumber);
 
   // 선택된 JSON 세션과 같은 교육생(기수+번호)의 기록을 모두 묶어서 분석
+  // 기수·번호가 없는 레거시 파일 여러 개만 올린 경우에는 전체를 시간순 반복 주행으로 비교
   const activeSessions = useMemo(() => {
     if (!activeSession) return [];
-    if (!hasParsedIdentity) return [activeSession];
+    if (!hasParsedIdentity) {
+      const allUnassigned = drivingSessions.every(
+        (s) => !s.measurement.cohortId && !s.measurement.studentNumber,
+      );
+      return allUnassigned && drivingSessions.length >= 2
+        ? drivingSessions
+        : [activeSession];
+    }
     return drivingSessions.filter(
       (session) =>
         session.measurement.cohortId === parsedCohortId &&
@@ -571,9 +580,24 @@ export default function StudentDiagnosePage() {
         )}
       </section>
 
-      {/* 2. 승객보호 관찰일지 엑셀 연동 */}
+      {/* 2. 반복 주행 변화·추이 분석 (동일 교육생 2회차 이상 자동 비교) */}
+      {activeMeasurements.length > 0 && (
+        <DrivingProgressionPanel
+          measurements={activeMeasurements}
+          sections={sections}
+          zones={zones}
+          defaultSpeedLimitKph={defaultSpeedLimitKph}
+          studentLabel={
+            hasParsedIdentity
+              ? `${formatCohortDisplay(parsedCohortId)} · ${parsedStudentNumber}번`
+              : "식별값 미포함 기록"
+          }
+        />
+      )}
+
+      {/* 3. 승객보호 관찰일지 엑셀 연동 */}
       <section className="card">
-        <h2>2. 승객보호 관찰일지 엑셀 연동 (9열 양식)</h2>
+        <h2>3. 승객보호 관찰일지 엑셀 연동 (9열 양식)</h2>
 
         <div className="map-toolbar">
           <label className="button primary file-label">
@@ -719,10 +743,10 @@ export default function StudentDiagnosePage() {
         </label>
       </section>
 
-      {/* 3. 실시간 10대 위험행동 & 오픈스트리트맵 미리보기 */}
+      {/* 4. 실시간 10대 위험행동 & 오픈스트리트맵 미리보기 */}
       {liveReport && (
         <section className="card">
-          <h2>3. 실시간 10대 위험행동 진단 및 오픈스트리트맵 미리보기</h2>
+          <h2>4. 실시간 10대 위험행동 진단 및 오픈스트리트맵 미리보기</h2>
           <p className="helper-text" style={{ marginBottom: 14 }}>
             검출된 위험행동을 클릭하면 지도가 해당 발생 구간으로 이동하며
             속도와 개선 안내를 표시합니다.
@@ -806,9 +830,9 @@ export default function StudentDiagnosePage() {
         </section>
       )}
 
-      {/* 4. 통합 코스·주의시설 요약 & PDF 발급 */}
+      {/* 5. 통합 코스·주의시설 요약 & PDF 발급 */}
       <section className="card">
-        <h2>4. 진단지 PDF 발급</h2>
+        <h2>5. 진단지 PDF 발급</h2>
 
         <div className="map-toolbar">
           <a href="/analysis" className="button secondary">
