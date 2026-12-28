@@ -5,6 +5,7 @@ import type {
 
 import {
   analyzeGlobalDriving,
+  isPointInDetailZone,
   type DetailZone,
   type DrivingMetrics,
   type GlobalRiskEvent,
@@ -107,22 +108,6 @@ export type DrivingReportData = {
   passengerAdvice: string[];
   limitations: string[];
 };
-
-function distanceM(
-  a: { lat: number; lng: number },
-  b: { lat: number; lng: number },
-) {
-  const radians = Math.PI / 180;
-
-  return (
-    Math.hypot(
-      (b.lng - a.lng) *
-        radians *
-        Math.cos(((a.lat + b.lat) / 2) * radians),
-      (b.lat - a.lat) * radians,
-    ) * 6371000
-  );
-}
 
 function positionUsable(sample: DrivingSample) {
   return (
@@ -640,7 +625,7 @@ export function buildDrivingReport(input: {
       const inside = measurement.samples.filter(
         (sample) =>
           positionUsable(sample) &&
-          distanceM({ lat: sample.lat!, lng: sample.lng! }, zone) <= zone.radiusM,
+          isPointInDetailZone({ lat: sample.lat!, lng: sample.lng! }, zone),
       );
 
       if (inside.length === 0) continue;
@@ -682,7 +667,7 @@ export function buildDrivingReport(input: {
 
       const relatedEvents = result.events.filter(
         (event) =>
-          event.position !== null && distanceM(event.position, zone) <= zone.radiusM,
+          event.position !== null && isPointInDetailZone(event.position, zone),
       );
 
       if (relatedEvents.length > 0) {

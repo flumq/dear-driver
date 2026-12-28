@@ -16,6 +16,7 @@ import "leaflet/dist/leaflet.css";
 
 import {
   hasGps,
+  routeLengthM,
   type Coordinate,
   type CourseSection,
   type DrivingSample,
@@ -44,7 +45,13 @@ export type MapSampleTrack = {
 type Props = {
   sections: CourseSection[];
   zones?: DetailZone[];
-  draftZone?: { lat: number; lng: number; radiusM: number } | null;
+  draftZone?: {
+    shape?: "circle" | "line";
+    lat?: number;
+    lng?: number;
+    radiusM: number;
+    points?: Coordinate[];
+  } | null;
   draft: Coordinate[];
   drawing: boolean;
   samples: DrivingSample[];
@@ -216,47 +223,141 @@ export default function CourseMap({
         <FitMeasurement points={fitPoints} fitRequest={fitRequest} />
         <FocusPoint point={focusPoint} />
 
-        {zones.map((zone) => (
-          <Circle
-            key={zone.id}
-            center={[zone.lat, zone.lng]}
-            radius={zone.radiusM}
-            pathOptions={{
-              color: zone.stopRequired ? "#d97706" : "#2563eb",
-              fillColor: zone.stopRequired ? "#f59e0b" : "#3b82f6",
-              fillOpacity: 0.16,
-              weight: 2,
-            }}
-          >
-            <Popup>
-              <strong>{zone.name}</strong>
-              <br />
-              반경: {zone.radiusM}m
-              {zone.speedLimitKph !== null ? ` · 제한 ${zone.speedLimitKph}km/h` : ""}
-              {zone.stopRequired ? " · 정지 확인 구역" : ""}
-              {zone.note ? (
-                <>
-                  <br />
-                  {zone.note}
-                </>
-              ) : null}
-            </Popup>
-          </Circle>
-        ))}
+        {zones.map((zone) => {
+          const strokeColor = zone.stopRequired ? "#d97706" : "#2563eb";
+          const fillColor = zone.stopRequired ? "#f59e0b" : "#3b82f6";
 
-        {draftZone && (
-          <Circle
-            center={[draftZone.lat, draftZone.lng]}
-            radius={draftZone.radiusM}
-            pathOptions={{
-              color: "#0891b2",
-              fillColor: "#06b6d4",
-              fillOpacity: 0.2,
-              dashArray: "6 4",
-              weight: 2,
-            }}
-          />
+          if (zone.shape === "line" && zone.points && zone.points.length >= 2) {
+            const positions = zone.points.map(
+              (pt): [number, number] => [pt.lat, pt.lng],
+            );
+            const corridorWeight = Math.max(10, Math.min(28, zone.radiusM * 0.8));
+            const lenM = Math.round(routeLengthM(zone.points));
+
+            return (
+              <Fragment key={zone.id}>
+                <Polyline
+                  positions={positions}
+                  pathOptions={{
+                    color: fillColor,
+                    weight: corridorWeight,
+                    opacity: 0.24,
+                    lineCap: "round",
+                    lineJoin: "round",
+                  }}
+                />
+                <Polyline
+                  positions={positions}
+                  pathOptions={{
+                    color: strokeColor,
+                    weight: 4,
+                    opacity: 0.95,
+                    dashArray: zone.stopRequired ? "7 5" : undefined,
+                    lineCap: "round",
+                    lineJoin: "round",
+                  }}
+                >
+                  <Popup>
+                    <strong>{zone.name}</strong> (직선 구간)
+                    <br />
+                    길이: 약 {lenM}m · 허용 반경: {zone.radiusM}m
+                    {zone.speedLimitKph !== null
+                      ? ` · 제한 ${zone.speedLimitKph}km/h`
+                      : ""}
+                    {zone.stopRequired ? " · 정지 확인 구역" : ""}
+                    {zone.note ? (
+                      <>
+                        <br />
+                        {zone.note}
+                      </>
+                    ) : null}
+                  </Popup>
+                </Polyline>
+              </Fragment>
+            );
+          }
+
+          return (
+            <Circle
+              key={zone.id}
+              center={[zone.lat, zone.lng]}
+              radius={zone.radiusM}
+              pathOptions={{
+                color: strokeColor,
+                fillColor,
+                fillOpacity: 0.16,
+                weight: 2,
+              }}
+            >
+              <Popup>
+                <strong>{zone.name}</strong> (원형 구역)
+                <br />
+                반경: {zone.radiusM}m
+                {zone.speedLimitKph !== null
+                  ? ` · 제한 ${zone.speedLimitKph}km/h`
+                  : ""}
+                {zone.stopRequired ? " · 정지 확인 구역" : ""}
+                {zone.note ? (
+                  <>
+                    <br />
+                    {zone.note}
+                  </>
+                ) : null}
+              </Popup>
+            </Circle>
+          );
+        })}
+
+        {draftZone && draftZone.shape === "line" && draftZone.points && draftZone.points.length > 0 && (
+          <>
+            {draftZone.points.length >= 2 && (
+              <Polyline
+                positions={draftZone.points.map((pt) => [pt.lat, pt.lng])}
+                pathOptions={{
+                  color: "#0891b2",
+                  weight: Math.max(10, Math.min(26, draftZone.radiusM * 0.7)),
+                  opacity: 0.22,
+                  lineCap: "round",
+                }}
+              />
+            )}
+            <Polyline
+              positions={draftZone.points.map((pt) => [pt.lat, pt.lng])}
+              pathOptions={{
+                color: "#0891b2",
+                weight: 4,
+                dashArray: "7 5",
+              }}
+            />
+            {draftZone.points.map((pt, idx) => (
+              <CircleMarker
+                key={`zone-draft-${idx}`}
+                center={[pt.lat, pt.lng]}
+                radius={5}
+                pathOptions={{ color: "#0891b2", fillOpacity: 1 }}
+              >
+                <Popup>주의시설 기준점 {idx + 1}</Popup>
+              </CircleMarker>
+            ))}
+          </>
         )}
+
+        {draftZone &&
+          draftZone.shape !== "line" &&
+          typeof draftZone.lat === "number" &&
+          typeof draftZone.lng === "number" && (
+            <Circle
+              center={[draftZone.lat, draftZone.lng]}
+              radius={draftZone.radiusM}
+              pathOptions={{
+                color: "#0891b2",
+                fillColor: "#06b6d4",
+                fillOpacity: 0.2,
+                dashArray: "6 4",
+                weight: 2,
+              }}
+            />
+          )}
 
         {sections.map((section) => (
           <Polyline

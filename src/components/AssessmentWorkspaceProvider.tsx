@@ -73,7 +73,21 @@ function isValidZone(value: unknown): value is DetailZone {
     typeof z.minimumStopSeconds === "number" &&
     Number.isFinite(z.minimumStopSeconds) &&
     z.minimumStopSeconds > 0 &&
-    typeof z.note === "string"
+    typeof z.note === "string" &&
+    (z.shape === undefined || z.shape === "circle" || z.shape === "line") &&
+    (z.shape !== "line" ||
+      (Array.isArray(z.points) &&
+        z.points.length >= 2 &&
+        z.points.every(
+          (pt) =>
+            pt &&
+            typeof pt.lat === "number" &&
+            Number.isFinite(pt.lat) &&
+            Math.abs(pt.lat) <= 90 &&
+            typeof pt.lng === "number" &&
+            Number.isFinite(pt.lng) &&
+            Math.abs(pt.lng) <= 180,
+        )))
   );
 }
 

@@ -49,7 +49,9 @@ export default function UnifiedCourseZoneEditor({
   const [widthM, setWidthM] = useState("18");
   const [speedReference, setSpeedReference] = useState("30");
 
-  // 주의시설(원형 구역) 편집 상태
+  // 주의시설(원형 구역 / 직선 구간) 편집 상태
+  const [zoneShape, setZoneShape] = useState<"circle" | "line">("circle");
+  const [zoneDraftPoints, setZoneDraftPoints] = useState<Coordinate[]>([]);
   const [selectedPoint, setSelectedPoint] = useState<Coordinate | null>(null);
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [zoneName, setZoneName] = useState("");
@@ -105,6 +107,8 @@ export default function UnifiedCourseZoneEditor({
     setEditingZoneId(null);
     setZoneName("");
     setZoneType("bus-stop");
+    setZoneShape("circle");
+    setZoneDraftPoints([]);
     setRadius("20");
     setZoneLimit("");
     setStopRequired(false);
@@ -124,12 +128,22 @@ export default function UnifiedCourseZoneEditor({
       notify("주의시설 이름을 입력해주세요.");
       return;
     }
-    if (!selectedPoint) {
+
+    if (zoneShape === "circle" && !selectedPoint) {
       notify("지도에서 주의시설 중심 위치를 클릭해주세요.");
       return;
     }
+
+    if (
+      zoneShape === "line" &&
+      (zoneDraftPoints.length < 2 || routeLengthM(zoneDraftPoints) < 1)
+    ) {
+      notify("지도에서 직선 구간의 시작점과 끝점(2개 이상, 길이 1m 이상)을 클릭해주세요.");
+      return;
+    }
+
     if (!Number.isFinite(r) || r <= 0) {
-      notify("반경(m)은 0보다 큰 숫자여야 합니다.");
+      notify("허용 반경(m)은 0보다 큰 숫자여야 합니다.");
       return;
     }
     if (lim !== null && (!Number.isFinite(lim) || lim <= 0)) {
@@ -137,12 +151,17 @@ export default function UnifiedCourseZoneEditor({
       return;
     }
 
+    const anchorPoint =
+      zoneShape === "line" ? zoneDraftPoints[0] : selectedPoint!;
+
     const nextZone: DetailZone = {
       id: editingZoneId ?? crypto.randomUUID(),
       name: zoneName.trim(),
       type: zoneType,
-      lat: selectedPoint.lat,
-      lng: selectedPoint.lng,
+      shape: zoneShape,
+      points: zoneShape === "line" ? [...zoneDraftPoints] : undefined,
+      lat: anchorPoint.lat,
+      lng: anchorPoint.lng,
       radiusM: r,
       speedLimitKph: lim,
       stopRequired,
@@ -157,15 +176,25 @@ export default function UnifiedCourseZoneEditor({
         : [...prev, nextZone],
     );
 
-    notify(editingZoneId ? "주의시설을 수정했습니다." : "주의시설을 추가했습니다.");
+    notify(
+      editingZoneId
+        ? "주의시설을 수정했습니다."
+        : zoneShape === "line"
+          ? "직선 주의시설 구간을 추가했습니다."
+          : "원형 주의시설을 추가했습니다.",
+    );
     resetZoneForm();
   }
 
   function startEditZone(zone: DetailZone) {
     setMode("zone");
+    setDrawingCourse(false);
     setEditingZoneId(zone.id);
     setZoneName(zone.name);
     setZoneType(zone.type);
+    const shape = zone.shape === "line" && zone.points?.length ? "line" : "circle";
+    setZoneShape(shape);
+    setZoneDraftPoints(shape === "line" && zone.points ? [...zone.points] : []);
     setSelectedPoint({ lat: zone.lat, lng: zone.lng });
     setFocusPoint({ lat: zone.lat, lng: zone.lng });
     setRadius(String(zone.radiusM));
@@ -177,9 +206,25 @@ export default function UnifiedCourseZoneEditor({
   }
 
   const parsedRadius = Number(radius);
+  const safeRadius = Number.isFinite(parsedRadius) && parsedRadius > 0 ? parsedRadius : 20;
   const draftZone =
-    mode === "zone" && selectedPoint && Number.isFinite(parsedRadius) && parsedRadius > 0
-      ? { lat: selectedPoint.lat, lng: selectedPoint.lng, radiusM: parsedRadius }
+    mode === "zone"
+      ? zoneShape === "line"
+        ? zoneDraftPoints.length > 0
+          ? {
+              shape: "line" as const,
+              radiusM: safeRadius,
+              points: zoneDraftPoints,
+            }
+          : null
+        : selectedPoint
+          ? {
+              shape: "circle" as const,
+              lat: selectedPoint.lat,
+              lng: selectedPoint.lng,
+              radiusM: safeRadius,
+            }
+          : null
       : null;
 
   return (
@@ -204,7 +249,7 @@ export default function UnifiedCourseZoneEditor({
               setDrawingCourse(false);
             }}
           >
-            2. 주의시설 추가 (원형 구역 · {zones.length}개)
+            2. 주의시설 추가 (원형·직선 · {zones.length}개)
           </button>
         </div>
 
@@ -236,13 +281,57 @@ export default function UnifiedCourseZoneEditor({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="button secondary"
-              onClick={resetZoneForm}
-            >
-              입력 초기화
-            </button>
+            <>
+              <button
+                type="button"
+                className={`button ${zoneShape === "circle" ? "primary" : "secondary"}`}
+                onClick={() => {
+                  setZoneShape("circle");
+                  setZoneDraftPoints([]);
+                }}
+              >
+                원형 구역
+              </button>
+              <button
+                type="button"
+                className={`button ${zoneShape === "line" ? "primary" : "secondary"}`}
+                onClick={() => {
+                  setZoneShape("line");
+                  setSelectedPoint(null);
+                }}
+              >
+                직선 구간 그리기
+              </button>
+              {zoneShape === "line" && (
+                <>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={!zoneDraftPoints.length}
+                    onClick={() =>
+                      setZoneDraftPoints((prev) => prev.slice(0, -1))
+                    }
+                  >
+                    마지막 점 취소
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={!zoneDraftPoints.length}
+                    onClick={() => setZoneDraftPoints([])}
+                  >
+                    선 지우기
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="button secondary"
+                onClick={resetZoneForm}
+              >
+                입력 초기화
+              </button>
+            </>
           )}
 
           <button
@@ -261,13 +350,17 @@ export default function UnifiedCourseZoneEditor({
               ? drawingCourse
                 ? "지도를 클릭해 코스 기준선을 이어서 그리세요."
                 : "코스 선 그리기 버튼을 눌러 구간을 추가하세요."
-              : "지도를 클릭해 주의시설(정류장·정지선·보호구역 등) 중심 좌표를 찍으세요."}
+              : zoneShape === "line"
+                ? "지도를 클릭해 직선 주의시설 구간(시작점 → 끝점)을 그리세요."
+                : "지도를 클릭해 주의시설(정류장·정지선·보호구역 등) 중심 좌표를 찍으세요."}
           </strong>
           <p>
             {localNotice ||
-              (selectedPoint
-                ? `선택 좌표: 위도 ${selectedPoint.lat.toFixed(6)} · 경도 ${selectedPoint.lng.toFixed(6)}`
-                : "저장된 코스와 주의시설이 함께 지도에 표시됩니다.")}
+              (mode === "zone" && zoneShape === "line"
+                ? `찍은 점 ${zoneDraftPoints.length}개 · 길이 약 ${Math.round(routeLengthM(zoneDraftPoints))}m`
+                : selectedPoint
+                  ? `선택 좌표: 위도 ${selectedPoint.lat.toFixed(6)} · 경도 ${selectedPoint.lng.toFixed(6)}`
+                  : "저장된 코스와 주의시설이 함께 지도에 표시됩니다.")}
           </p>
         </div>
 
@@ -284,12 +377,14 @@ export default function UnifiedCourseZoneEditor({
             setSelectedPoint(point);
             if (mode === "course" && drawingCourse) {
               setDraft((prev) => [...prev, point]);
+            } else if (mode === "zone" && zoneShape === "line") {
+              setZoneDraftPoints((prev) => [...prev, point]);
             }
           }}
         />
 
         <p className="helper-text">
-          보라색 선: 코스 구간 · 청록색 점선: 작성 중 코스 · 파란 원: 주의시설 · 주황 원: 정지 확인 구역 · 주황 선: 업로드된 GPS 경로
+          보라색 선: 코스 구간 · 청록색 점선: 작성 중 · 파란 원/선: 주의시설 · 주황 원/점선: 정지 확인 구역 · 주황 실선: 업로드 GPS 경로
         </p>
       </section>
 
@@ -355,7 +450,25 @@ export default function UnifiedCourseZoneEditor({
               </select>
             </label>
             <label>
-              적용 반경(m)
+              표시 형태
+              <select
+                value={zoneShape}
+                onChange={(e) => {
+                  const next = e.target.value as "circle" | "line";
+                  setZoneShape(next);
+                  if (next === "circle") {
+                    setZoneDraftPoints([]);
+                  } else {
+                    setSelectedPoint(null);
+                  }
+                }}
+              >
+                <option value="circle">원형 구역 (중심점 + 반경)</option>
+                <option value="line">직선 구간 (선 그리기 + 폭)</option>
+              </select>
+            </label>
+            <label>
+              {zoneShape === "line" ? "선 주변 허용 반경(m)" : "적용 반경(m)"}
               <input
                 type="number"
                 min="1"
@@ -363,6 +476,13 @@ export default function UnifiedCourseZoneEditor({
                 onChange={(e) => setRadius(e.target.value)}
               />
             </label>
+            {zoneShape === "line" && (
+              <p className="helper-text" style={{ marginTop: -4 }}>
+                기준점 {zoneDraftPoints.length}개 · 길이 약{" "}
+                {Math.round(routeLengthM(zoneDraftPoints))}m (전체 적용 폭 약{" "}
+                {Math.round(safeRadius * 2)}m)
+              </p>
+            )}
             <label>
               제한속도(km/h · 선택)
               <input
@@ -463,7 +583,10 @@ export default function UnifiedCourseZoneEditor({
             <div className="saved-section" key={zone.id}>
               <strong>{zone.name}</strong>
               <p>
-                {typeLabel} · 반경 {zone.radiusM}m
+                {typeLabel} ·{" "}
+                {zone.shape === "line" && zone.points && zone.points.length >= 2
+                  ? `직선 약 ${Math.round(routeLengthM(zone.points))}m (허용 반경 ${zone.radiusM}m)`
+                  : `원형 반경 ${zone.radiusM}m`}
                 {zone.speedLimitKph !== null ? ` · 제한 ${zone.speedLimitKph}km/h` : ""}
                 {zone.stopRequired ? " · 정지확인" : ""}
               </p>

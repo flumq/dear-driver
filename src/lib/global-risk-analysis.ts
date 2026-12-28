@@ -49,6 +49,9 @@ export type DetailZone = {
     | "construction"
     | "other";
 
+  shape?: "circle" | "line";
+  points?: Coordinate[];
+
   lat: number;
   lng: number;
   radiusM: number;
@@ -61,6 +64,16 @@ export type DetailZone = {
 
   note: string;
 };
+
+export function isPointInDetailZone(
+  point: Coordinate,
+  zone: DetailZone,
+): boolean {
+  if (zone.shape === "line" && Array.isArray(zone.points) && zone.points.length >= 2) {
+    return distanceToRoute(point, zone.points) <= zone.radiusM;
+  }
+  return distanceM(point, zone) <= zone.radiusM;
+}
 
 export type GlobalRiskEvent = {
   id: string;
@@ -464,9 +477,7 @@ export function analyzeGlobalDriving(
           distanceToRoute(position, section.points) <= section.widthM / 2,
       ),
 
-      zones: zones.filter(
-        (zone) => distanceM(position, zone) <= zone.radiusM,
-      ),
+      zones: zones.filter((zone) => isPointInDetailZone(position, zone)),
     };
   });
 
